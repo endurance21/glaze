@@ -1,0 +1,161 @@
+import { useState, useEffect, useCallback } from 'react';
+
+const STORAGE_KEY = 'rag-auth';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AuthState {
+  user: User | null;
+  accessToken: string | null;
+  isAuthenticated: boolean;
+}
+
+export function useAuth() {
+  const [authState, setAuthState] = useState<AuthState>({
+    user: null,
+    accessToken: null,
+    isAuthenticated: false,
+  });
+
+  useEffect(() => {
+    // Load from localStorage immediately (optimistic load)
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored) as AuthState;
+        // Set state immediately for better UX
+        setAuthState(parsed);
+        // Then verify token in background
+        verifyToken(parsed.accessToken).then((valid) => {
+          if (!valid || !parsed.user) {
+            clearAuth();
+          }
+        });
+      } catch {
+        clearAuth();
+      }
+    }
+  }, []);
+
+  const verifyToken = async (token: string | null): Promise<boolean> => {
+    if (!token) return false;
+    try {
+      const response = await fetch('http://localhost:5001/auth/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token: token }),
+      });
+      const data = await response.json();
+      return data.valid === true;
+    } catch {
+      return false;
+    }
+  };
+
+  const signUp = async (email: string, password: string, name: string) => {
+    try {
+      const response = await fetch('http://localhost:5001/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, name }),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail || 'Sign up failed');
+      }
+
+      const data = await response.json();
+      const auth: AuthState = {
+        user: data.user,
+        accessToken: data.session.access_token,
+        isAuthenticated: true,
+      };
+
+      // Save to localStorage first
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
+      
+      // Set state directly - this ensures immediate update
+      setAuthState(auth);
+      
+      // Force a small delay to ensure state propagation, then return
+      await new Promise(resolve => setTimeout(resolve, 0));
+      
+      return auth;
+    } catch (error) {
+      throw error;
+    }
+  };
+
+  const signIn = async (email: string, password: string) => {
+    try {
+      const response = await fetch('http://localhost:5001/auth/signin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail || 'Sign in failed');
+      }
+
+      const data = await response.json();
+      const auth: AuthState = {
+        user: data.user,
+        accessToken: data.session.access_token,
+        isAuthenticated: true,
+      };
+
+      // Save to localStorage first
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
+      
+      // Set state directly - this ensures immediate update
+      setAuthState(auth);
+      
+      // Force a small delay to ensure state propagation, then return
+      await new Promise(resolve => setTimeout(resolve, 0));
+      
+      return auth;
+    } catch (error) {
+      throw error;
+    }
+  };
+
+  const signInWithGoogle = async () => {
+    try {
+      const response = await fetch('http://localhost:5001/auth/google');
+      const data = await response.json();
+      // Redirect to Google OAuth
+      window.location.href = data.url;
+    } catch (error) {
+      throw error;
+    }
+  };
+
+  const signOut = useCallback(() => {
+    clearAuth();
+  }, []);
+
+  const clearAuth = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    setAuthState({
+      user: null,
+      accessToken: null,
+      isAuthenticated: false,
+    });
+  };
+
+  return {
+    ...authState,
+    signUp,
+    signIn,
+    signInWithGoogle,
+    signOut,
+  };
+}
+

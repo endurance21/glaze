@@ -1,0 +1,51 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "AI-powered RAG backend with Pinecone vector store"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # Web Framework
+    "fastapi>=0.128.0",
+    "uvicorn[standard]>=0.40.0",
+    "python-multipart>=0.0.9",
+    # Pinecone (v8.0.0+ for serverless)
+    "pinecone[grpc]>=8.0.0",
+    # LangChain for embeddings and vector store
+    "langchain>=0.3.0",
+    "langchain-community>=0.3.0",
+    "langchain-core>=0.3.0",
+    "langchain-text-splitters>=0.3.0",
+    # LangGraph for agent orchestration
+    "langgraph>=0.2.0",
+    # Web search
+    "tavily-python>=0.7.17",
+    "langchain-tavily>=0.2.15",
+    # Embeddings (Ollama for local embeddings)
+    "langchain-ollama>=0.1.0",
+    # HuggingFace embeddings for 384-dim (matches Pinecone index)
+    "langchain-huggingface>=0.0.3",
+    "sentence-transformers>=2.2.0",
+    # PDF Processing
+    "pypdf>=6.0.0",
+    # Utilities
+    "python-dotenv>=1.2.1",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.5.0",
+    
+    # Database & Auth (Supabase PostgreSQL)
+    "supabase>=2.0.0",
+    "psycopg2-binary>=2.9.0",  # Direct PostgreSQL connection for migrations
+    "python-jose[cryptography]>=3.3.0",
+    "passlib[bcrypt]>=1.7.4",
+    "python-multipart>=0.0.9",
+    "bcrypt>=4.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+build = false

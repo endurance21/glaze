@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001';
 
 export const apiConfig = {
   baseUrl: API_BASE_URL,
@@ -8,49 +8,133 @@ export const apiConfig = {
     status: (id: string) => `${API_BASE_URL}/status/${id}`,
     chat: `${API_BASE_URL}/chat`,
     sources: (messageId: string) => `${API_BASE_URL}/sources/${messageId}`,
+    signup: `${API_BASE_URL}/auth/signup`,
+    signin: `${API_BASE_URL}/auth/signin`,
+    googleAuth: `${API_BASE_URL}/auth/google`,
+    webUrls: (userId: string) => `${API_BASE_URL}/user/web-urls?user_id=${userId}`,
+    pdfs: (userId: string) => `${API_BASE_URL}/user/pdfs?user_id=${userId}`,
+    clearResources: (userId: string) => `${API_BASE_URL}/user/clear-resources?user_id=${userId}`,
   },
 };
 
-export async function uploadPDF(file: File, onProgress?: (progress: number) => void): Promise<{ id: string }> {
-  const formData = new FormData();
-  formData.append('file', file);
-
-  const xhr = new XMLHttpRequest();
-  
-  return new Promise((resolve, reject) => {
-    xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable && onProgress) {
-        const progress = (event.loaded / event.total) * 100;
-        onProgress(progress);
-      }
-    });
-
-    xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve(JSON.parse(xhr.responseText));
-      } else {
-        reject(new Error(`Upload failed: ${xhr.statusText}`));
-      }
-    });
-
-    xhr.addEventListener('error', () => reject(new Error('Upload failed')));
-    xhr.open('POST', apiConfig.endpoints.upload);
-    xhr.send(formData);
-  });
+export interface ProgressUpdate {
+  stage: 'chunking' | 'embedding' | 'storing' | 'ready' | 'error';
+  progress: number;
+  message: string;
+  result?: {
+    status: string;
+    pages: number;
+    chunks: number;
+    document_ids: string[];
+  };
 }
 
-export async function scrapeUrl(url: string): Promise<{ id: string }> {
-  const response = await fetch(apiConfig.endpoints.scrape, {
+export async function uploadPDF(
+  file: File,
+  onProgress?: (update: ProgressUpdate) => void,
+  userId?: string
+): Promise<{ status: string; pages: number; chunks: number; document_ids: string[] }> {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (userId) {
+    formData.append('user_id', userId);
+  }
+
+  // Use fetch with timeout for large files
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 600000); // 10 minute timeout
+
+  try {
+    // Upload file and get SSE stream
+    const response = await fetch(apiConfig.endpoints.upload, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+
+    if (!response.ok) {
+      throw new Error(`Upload failed: ${response.statusText}`);
+    }
+
+    // Read the SSE stream
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('No response body');
+    }
+
+    const decoder = new TextDecoder();
+    let finalResult: any = null;
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+
+      for (const line of lines) {
+        if (line.trim() && line.startsWith('data: ')) {
+          try {
+            const data = JSON.parse(line.slice(6)) as ProgressUpdate;
+            
+            if (onProgress) {
+              onProgress(data);
+            }
+
+            if (data.stage === 'ready' && data.result) {
+              finalResult = data.result;
+            } else if (data.stage === 'error') {
+              throw new Error(data.message);
+            }
+          } catch (e) {
+            console.error('Error parsing progress update:', e, line);
+          }
+        }
+      }
+    }
+
+    // Process remaining buffer
+    if (buffer.trim() && buffer.startsWith('data: ')) {
+      try {
+        const data = JSON.parse(buffer.slice(6)) as ProgressUpdate;
+        if (onProgress) onProgress(data);
+        if (data.stage === 'ready' && data.result) {
+          finalResult = data.result;
+        }
+      } catch (e) {
+        console.error('Error parsing final update:', e);
+      }
+    }
+
+    if (!finalResult) {
+      throw new Error('Processing did not complete');
+    }
+
+    return finalResult;
+  } catch (error) {
+    clearTimeout(timeoutId);
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('Upload timeout - file is too large or processing is taking too long');
+    }
+    throw error;
+  }
+}
+
+export async function addWebUrl(url: string, userId: string, accessToken: string): Promise<void> {
+  const response = await fetch(apiConfig.endpoints.webUrls(userId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, access_token: accessToken }),
   });
 
   if (!response.ok) {
-    throw new Error(`Scrape failed: ${response.statusText}`);
+    const error = await response.json().catch(() => ({ detail: response.statusText }));
+    throw new Error(error.detail || 'Failed to add URL');
   }
-
-  return response.json();
 }
 
 export async function getProcessingStatus(id: string): Promise<{
@@ -84,15 +168,34 @@ export interface Source {
 
 export async function* streamChat(
   message: string,
-  history: ChatMessage[]
+  history: ChatMessage[],
+  userId?: string,
+  accessToken?: string
 ): AsyncGenerator<string, void, unknown> {
   const response = await fetch(apiConfig.endpoints.chat, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({ 
+      message, 
+      history: history.map((m) => ({ role: m.role, content: m.content })),
+      user_id: userId,
+      access_token: accessToken,
+    }),
   });
 
   if (!response.ok) {
+    // Check if it's an auth error
+    if (response.status === 401) {
+      const text = await response.text();
+      try {
+        const data = JSON.parse(text);
+        if (data.error === 'auth_required') {
+          throw new Error('AUTH_REQUIRED');
+        }
+      } catch {
+        // Not JSON, continue with normal error
+      }
+    }
     throw new Error(`Chat failed: ${response.statusText}`);
   }
 
@@ -120,4 +223,30 @@ export async function getSources(messageId: string): Promise<Source[]> {
   }
 
   return response.json();
+}
+
+export async function getUserPdfs(userId: string): Promise<any[]> {
+  const response = await fetch(apiConfig.endpoints.pdfs(userId));
+  
+  if (!response.ok) {
+    throw new Error(`Failed to get PDFs: ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  return data.pdfs || [];
+}
+
+export async function getUserWebUrls(userId: string, accessToken: string): Promise<string[]> {
+  // Backend expects access_token as query parameter
+  const url = `${apiConfig.endpoints.webUrls(userId)}&access_token=${accessToken}`;
+  const response = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+  });
+  
+  if (!response.ok) {
+    throw new Error(`Failed to get web URLs: ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  return data.urls || [];
 }

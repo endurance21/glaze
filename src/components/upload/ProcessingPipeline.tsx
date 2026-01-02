@@ -12,7 +12,7 @@ interface ProcessingPipelineProps {
 const stages: { key: ProcessingStage; label: string }[] = [
   { key: 'uploading', label: 'Uploading' },
   { key: 'chunking', label: 'Chunking' },
-  { key: 'embedding', label: 'Embedding' },
+  { key: 'embedding', label: 'Embedding & Storing' },
   { key: 'ready', label: 'Ready' },
 ];
 
@@ -53,7 +53,11 @@ function DocumentCard({ document, onRemove }: { document: Document; onRemove: ()
           <div className="min-w-0">
             <p className="font-medium text-sm truncate">{document.name}</p>
             <p className="text-xs text-muted-foreground">
-              {isError ? document.error : isReady ? 'Ready to chat' : `Processing...`}
+              {isError 
+                ? document.error 
+                : isReady 
+                ? 'Ready to chat' 
+                : document.message || 'Processing...'}
             </p>
           </div>
         </div>

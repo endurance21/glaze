@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Scripts and process management
+.pids
+
+# Logs
+logs/
+*.log

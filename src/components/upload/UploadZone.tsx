@@ -128,12 +128,12 @@ export function UploadZone({ onFileUpload, onUrlSubmit, isProcessing }: UploadZo
         <form onSubmit={handleUrlSubmit} className="space-y-4">
           <div className="relative">
             <LinkIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
-            <Input
-              type="url"
-              placeholder="https://example.com/article"
+            <textarea
+              placeholder="https://example.com/article&#10;https://another-site.com/page&#10;(One URL per line)"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              className="pl-12 h-14 text-base bg-card border-border"
+              className="w-full pl-12 pr-4 py-3 h-32 text-base bg-card border border-border rounded-md resize-none focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+              rows={4}
             />
           </div>
           <Button 
@@ -144,17 +144,17 @@ export function UploadZone({ onFileUpload, onUrlSubmit, isProcessing }: UploadZo
             {isProcessing ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Scraping...
+                Adding...
               </>
             ) : (
               <>
                 <LinkIcon className="w-4 h-4 mr-2" />
-                Scrape Web Page
+                Add Web URL(s)
               </>
             )}
           </Button>
           <p className="text-xs text-muted-foreground text-center">
-            Content will be extracted via Tavily and indexed for search
+            Add one or more URLs (one per line). They will be added to your whitelist and used for search when needed.
           </p>
         </form>
       )}

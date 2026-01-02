@@ -6,7 +6,7 @@ export function useChat() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentSources, setCurrentSources] = useState<Source[]>([]);
 
-  const sendMessage = useCallback(async (content: string) => {
+  const sendMessage = useCallback(async (content: string, userId?: string, accessToken?: string) => {
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -27,7 +27,7 @@ export function useChat() {
     try {
       let fullContent = '';
       
-      for await (const chunk of streamChat(content, messages)) {
+      for await (const chunk of streamChat(content, messages, userId, accessToken)) {
         fullContent += chunk;
         setMessages((prev) =>
           prev.map((msg) =>
@@ -55,10 +55,14 @@ export function useChat() {
       }
     } catch (error) {
       console.error('Chat error:', error);
+      const errorMessage = error instanceof Error && error.message === 'AUTH_REQUIRED'
+        ? 'Please sign in to continue chatting.'
+        : 'Sorry, I encountered an error. Please check that the backend is running and try again.';
+      
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === assistantMessage.id
-            ? { ...msg, content: 'Sorry, I encountered an error. Please check that the backend is running and try again.' }
+            ? { ...msg, content: errorMessage }
             : msg
         )
       );
