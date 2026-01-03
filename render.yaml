@@ -1,0 +1,53 @@
+services:
+  # Combined Backend + Frontend Service
+  - type: web
+    name: personal-ai-assistant
+    runtime: python
+    plan: starter  # Change to standard/pro for production
+    buildCommand: |
+      # Install uv (Python package manager)
+      curl -LsSf https://astral.sh/uv/install.sh | sh
+      export PATH="$HOME/.cargo/bin:$PATH"
+      # Build frontend first
+      npm install
+      npm run build
+      # Install Python dependencies with uv
+      cd backend
+      if [ -f "$HOME/.cargo/bin/uv" ]; then
+        $HOME/.cargo/bin/uv venv venv
+        $HOME/.cargo/bin/uv sync --frozen || $HOME/.cargo/bin/uv sync
+      else
+        # Fallback if uv not in expected location
+        uv venv venv || python3 -m venv venv
+        uv sync --frozen || uv sync || pip install -r requirements.txt
+      fi
+      cd ..
+      # Note: Ollama will be installed during startup (see start_with_ollama.sh)
+    startCommand: bash backend/scripts/start_with_ollama.sh
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: NODE_VERSION
+        value: 20.x
+      - key: PORT
+        sync: false  # Render sets this automatically
+      - key: ENVIRONMENT
+        value: production
+      # Add your environment variables here or in Render dashboard
+      # - key: PINECONE_API_KEY
+      #   sync: false
+      # - key: SUPABASE_URL
+      #   sync: false
+      # - key: SUPABASE_KEY
+      #   sync: false
+      # - key: SUPABASE_SERVICE_ROLE_KEY
+      #   sync: false
+      # - key: TAVILY_API_KEY
+      #   sync: false
+      # - key: OLLAMA_BASE_URL
+      #   sync: false
+      # - key: CORS_ORIGINS_STR
+      #   sync: false
+      # - key: AUTH_REDIRECT_URL
+      #   sync: false
+

@@ -1,7 +1,8 @@
 """FastAPI application with PDF upload and Pinecone integration."""
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import List, Optional
 import uvicorn
@@ -25,6 +26,9 @@ logger = setup_logger(__name__)
 # Resources directory for storing PDFs
 RESOURCES_DIR = Path(__file__).parent.parent.parent / "resources"
 RESOURCES_DIR.mkdir(exist_ok=True)
+
+# Frontend build directory (for production)
+FRONTEND_DIST_DIR = Path(__file__).parent.parent.parent / "dist"
 
 # Create FastAPI app
 app = FastAPI(
@@ -55,14 +59,17 @@ app.add_middleware(
 )
 
 
-@app.get("/")
-async def root():
-    """Root endpoint."""
-    return {
-        "name": settings.app_name,
-        "version": settings.app_version,
-        "status": "running"
-    }
+# Development mode - return API info at root (only if not production)
+if not settings.is_production:
+    @app.get("/")
+    async def root():
+        """Root endpoint."""
+        return {
+            "name": settings.app_name,
+            "version": settings.app_version,
+            "status": "running",
+            "mode": "development"
+        }
 
 
 @app.get("/health")
@@ -446,6 +453,55 @@ async def delete_user_web_url(request: WebUrlRequest, user_id: str):
     except Exception as e:
         logger.error(f"❌ Error deleting web URL: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# Serve frontend static files in production (must be last route)
+if settings.is_production and FRONTEND_DIST_DIR.exists():
+    static_root = FRONTEND_DIST_DIR
+    
+    # Mount static assets (JS, CSS, images, etc.)
+    if (static_root / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=static_root / "assets"), name="assets")
+    
+    # Serve favicon.ico
+    if (static_root / "favicon.ico").exists():
+        @app.get("/favicon.ico")
+        async def favicon():
+            return FileResponse(static_root / "favicon.ico")
+    
+    # Serve robots.txt
+    if (static_root / "robots.txt").exists():
+        @app.get("/robots.txt")
+        async def robots():
+            return FileResponse(static_root / "robots.txt")
+    
+    # Catch-all route for React Router (must be last)
+    if (static_root / "index.html").exists():
+        @app.get("/{full_path:path}")
+        async def serve_frontend(full_path: str):
+            """
+            Serve frontend application for all non-API routes.
+            React Router will handle client-side routing.
+            """
+            # Don't serve frontend for API routes (these should be handled by routes above)
+            # This is a safety check - API routes should never reach here
+            if full_path and not full_path.startswith(("assets/", "favicon.ico", "robots.txt")):
+                # Check if it looks like an API route
+                if any(full_path.startswith(pattern) for pattern in ["upload", "chat", "search", "auth", "user", "health", "sources"]):
+                    raise HTTPException(status_code=404, detail="API endpoint not found")
+            
+            # Serve index.html for all other routes (React Router handles routing)
+            index_path = static_root / "index.html"
+            if index_path.exists():
+                return FileResponse(index_path)
+            else:
+                raise HTTPException(status_code=404, detail="Frontend not found")
+        
+        logger.info(f"✅ Frontend static files enabled (serving from {FRONTEND_DIST_DIR})")
+    else:
+        logger.warning(f"⚠️ Frontend dist directory exists but index.html not found at {FRONTEND_DIST_DIR / 'index.html'}")
+elif settings.is_production:
+    logger.warning(f"⚠️ Production mode enabled but frontend dist directory not found at {FRONTEND_DIST_DIR}")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     # App
     app_name: str = "Gobo AI Backend"
     app_version: str = "0.1.0"
-    port: int = 5001
+    port: int = Field(default=5001, env="PORT")  # Render sets PORT automatically
     host: str = "0.0.0.0"
     
     # Pinecone
@@ -39,6 +39,14 @@ class Settings(BaseSettings):
     
     # CORS - stored as string, converted to list
     cors_origins_str: Optional[str] = None
+    
+    # Environment
+    environment: str = Field(default="development", env="ENVIRONMENT")
+    
+    @property
+    def is_production(self) -> bool:
+        """Check if running in production environment."""
+        return self.environment.lower() == "production"
     
     @property
     def cors_origins(self) -> list[str]:

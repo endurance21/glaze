@@ -15,4 +15,9 @@ export default defineConfig(({ mode }) => ({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  // For production, build to dist directory (will be served by FastAPI)
+  build: {
+    outDir: "dist",
+    // Don't set base path - we want relative paths so FastAPI can serve it
+  },
 }));

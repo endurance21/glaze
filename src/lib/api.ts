@@ -1,4 +1,7 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001';
+// In production when served from same origin, use relative URLs
+// In development or when VITE_API_BASE_URL is set, use that
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 
+  (import.meta.env.PROD ? '' : 'http://localhost:5001');
 
 export const apiConfig = {
   baseUrl: API_BASE_URL,
