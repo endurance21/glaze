@@ -47,18 +47,20 @@ ENV PATH="/root/.local/bin:$PATH"
 # Verify uv
 RUN uv --version
 
-# Install Ollama
-RUN curl -fsSL https://ollama.com/install.sh | sh
+# Install Ollama at runtime (commented out to save image size)
+# Ollama will be installed by start_with_ollama.sh script at container startup
+# RUN curl -fsSL https://ollama.com/install.sh | sh
 
-# Pre-download Ollama models during build (makes container start faster)
-# Model can be overridden with OLLAMA_MODEL env var
-ARG OLLAMA_MODEL=qwen2.5:0.5b
-RUN ollama serve & \
-    sleep 15 && \
-    (ollama pull nomic-embed-text || echo "Failed to pull nomic-embed-text") && \
-    (ollama pull ${OLLAMA_MODEL} || echo "Failed to pull ${OLLAMA_MODEL}") && \
-    pkill ollama || true && \
-    echo "✅ Models downloaded (or will download on first use)"
+# Pre-download Ollama models (commented out to save image size)
+# Models will be downloaded at runtime by start_with_ollama.sh script
+# This reduces image size significantly - models can be several GB
+# ARG OLLAMA_MODEL=qwen2.5:0.5b
+# RUN ollama serve & \
+#     sleep 15 && \
+#     (ollama pull nomic-embed-text || echo "Failed to pull nomic-embed-text") && \
+#     (ollama pull ${OLLAMA_MODEL} || echo "Failed to pull ${OLLAMA_MODEL}") && \
+#     pkill ollama || true && \
+#     echo "✅ Models downloaded (or will download on first use)"
 
 # Copy backend files
 COPY backend/pyproject.toml backend/
