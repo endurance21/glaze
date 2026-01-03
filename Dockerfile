@@ -37,6 +37,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     curl \
     git \
+    procps \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv
@@ -88,9 +89,12 @@ WORKDIR /app/backend
 RUN uv sync --frozen || uv sync
 RUN .venv/bin/python -c "import uvicorn; print('✅ uvicorn installed')" || (echo "❌ uvicorn not found after uv sync" && exit 1)
 
-# Set environment variables
+# Set default environment variables (can be overridden at runtime)
 ENV ENVIRONMENT=production
 ENV OLLAMA_BASE_URL=http://localhost:11434
+ENV OLLAMA_MODEL=qwen2.5:0.5b
+ENV OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+ENV PORT=5001
 ENV PYTHONPATH=/app/backend
 ENV PATH="/app/backend/.venv/bin:$PATH"
 
@@ -101,10 +105,14 @@ EXPOSE 5001
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD curl -f http://localhost:5001/health || exit 1
 
-# Start script
+# Start script (handles Ollama setup and FastAPI startup)
 COPY backend/scripts/start_with_ollama.sh /app/backend/scripts/
 RUN chmod +x /app/backend/scripts/start_with_ollama.sh
 
-# Start Ollama and backend
+# Default command - starts Ollama and FastAPI
+# Environment variables should be provided at runtime via:
+# - docker run -e VAR=value
+# - docker-compose environment section
+# - Platform environment variables (Render, etc.)
 CMD ["/app/backend/scripts/start_with_ollama.sh"]
 
