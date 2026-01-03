@@ -151,18 +151,37 @@ class PineconeStore:
         namespace = f"user_{user_id}"
         
         try:
-            # Delete all vectors in the user's namespace
-            # Pinecone doesn't have a direct "delete namespace" API, so we need to delete all vectors
-            # We'll use the delete_all method if available, or delete by metadata filter
+            # Delete all vectors in the user's namespace using metadata filter
             logger.info(f"🗑️  Deleting all documents for user: {user_id} (namespace: {namespace})")
             
-            # Note: Pinecone serverless doesn't support delete_all directly
-            # We would need to fetch all IDs and delete them, or use metadata filtering
-            # For now, we'll log this - full implementation would require fetching all vector IDs
-            logger.warning(f"⚠️  Delete by user not fully implemented - namespace {namespace} will remain")
-            # TODO: Implement full deletion by fetching all vectors in namespace and deleting them
+            # Use delete with metadata filter to delete all vectors for this user
+            self._index.delete(
+                filter={"user_id": user_id},
+                namespace=namespace
+            )
+            logger.info(f"✅ Deleted all documents for user: {user_id}")
         except Exception as e:
             logger.error(f"❌ Error deleting user documents: {e}", exc_info=True)
+            raise
+    
+    def delete_by_pdf_id(self, pdf_id: str, user_id: Optional[str] = None) -> None:
+        """Delete all vectors for a specific PDF ID."""
+        self._initialize()
+        
+        namespace = f"user_{user_id}" if user_id else settings.pinecone_namespace
+        
+        try:
+            logger.info(f"🗑️  Deleting vectors for PDF ID: {pdf_id} (namespace: {namespace})")
+            
+            # Delete vectors matching the PDF ID
+            # The pdf_id is stored in metadata as "pdf_id" field
+            self._index.delete(
+                filter={"pdf_id": pdf_id},
+                namespace=namespace
+            )
+            logger.info(f"✅ Deleted vectors for PDF ID: {pdf_id}")
+        except Exception as e:
+            logger.error(f"❌ Error deleting vectors for PDF ID {pdf_id}: {e}", exc_info=True)
             raise
 
 

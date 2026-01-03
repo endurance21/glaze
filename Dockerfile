@@ -1,0 +1,110 @@
+# Multi-stage Dockerfile for Personal AI Assistant
+# Stage 1: Build frontend
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /app
+
+# Copy package files
+COPY package.json ./
+COPY package-lock.json* ./
+COPY vite.config.ts ./
+COPY tsconfig*.json ./
+COPY tailwind.config.ts ./
+COPY postcss.config.js ./
+COPY components.json ./
+
+# Install dependencies (use npm ci if lock file exists, otherwise npm install)
+RUN if [ -f package-lock.json ]; then \
+        npm ci; \
+    else \
+        npm install; \
+    fi
+
+# Copy frontend source
+COPY src ./src
+COPY index.html ./
+COPY public ./public
+
+# Build frontend
+RUN npm run build
+
+# Stage 2: Python backend with Ollama
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    curl \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install uv
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:$PATH"
+
+# Verify uv
+RUN uv --version
+
+# Install Ollama
+RUN curl -fsSL https://ollama.com/install.sh | sh
+
+# Pre-download Ollama models during build (makes container start faster)
+# Model can be overridden with OLLAMA_MODEL env var
+ARG OLLAMA_MODEL=qwen2.5:0.5b
+RUN ollama serve & \
+    sleep 15 && \
+    (ollama pull nomic-embed-text || echo "Failed to pull nomic-embed-text") && \
+    (ollama pull ${OLLAMA_MODEL} || echo "Failed to pull ${OLLAMA_MODEL}") && \
+    pkill ollama || true && \
+    echo "✅ Models downloaded (or will download on first use)"
+
+# Copy backend files
+COPY backend/pyproject.toml backend/
+COPY backend/uv.lock* backend/
+COPY backend/app ./backend/app
+COPY backend/main.py ./backend/
+COPY backend/scripts ./backend/scripts
+COPY backend/README.md backend/
+
+# Copy backend directories (use shell to handle optional files)
+RUN mkdir -p ./backend/agents ./backend/services ./backend/core || true
+COPY backend/agents ./backend/agents
+COPY backend/services ./backend/services
+COPY backend/core ./backend/core
+COPY backend/requirements.txt ./backend/
+
+# Copy frontend build from previous stage
+COPY --from=frontend-builder /app/dist ./dist
+
+# Create resources directory
+RUN mkdir -p resources
+
+# Set working directory to backend
+WORKDIR /app/backend
+
+# Create virtual environment and install dependencies with uv
+# Use uv's default .venv (recommended approach)
+RUN uv sync --frozen || uv sync
+RUN .venv/bin/python -c "import uvicorn; print('✅ uvicorn installed')" || (echo "❌ uvicorn not found after uv sync" && exit 1)
+
+# Set environment variables
+ENV ENVIRONMENT=production
+ENV OLLAMA_BASE_URL=http://localhost:11434
+ENV PYTHONPATH=/app/backend
+ENV PATH="/app/backend/.venv/bin:$PATH"
+
+# Expose ports
+EXPOSE 5001
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:5001/health || exit 1
+
+# Start script
+COPY backend/scripts/start_with_ollama.sh /app/backend/scripts/
+RUN chmod +x /app/backend/scripts/start_with_ollama.sh
+
+# Start Ollama and backend
+CMD ["/app/backend/scripts/start_with_ollama.sh"]
+

@@ -7,6 +7,7 @@ from langchain_ollama import ChatOllama
 from langgraph.graph import StateGraph, END
 from langgraph.graph.message import add_messages
 from langchain_tavily import TavilySearch
+import requests
 
 from app.config import settings
 from app.core.logger import setup_logger
@@ -24,6 +25,7 @@ class AgentState(TypedDict):
     answer: Optional[str]
     whitelisted_urls: Optional[List[str]]  # User's whitelisted URLs
     user_id: Optional[str]  # User ID for per-user document isolation
+    use_direct_llm: bool  # Flag to bypass RAG and use direct LLM
 
 
 class RAGAgent:
@@ -33,7 +35,7 @@ class RAGAgent:
         self.llm = ChatOllama(
             model=getattr(settings, 'ollama_model', 'llama3.1'),
             base_url=settings.ollama_base_url,
-            temperature=0.7,
+            temperature=0.1,  # Very low temperature for RAG to prevent hallucination and training data usage
             num_predict=512,  # Limit response length for speed
             num_ctx=2048  # Smaller context window for faster processing
         )
@@ -61,12 +63,24 @@ class RAGAgent:
         workflow = StateGraph(AgentState)
         
         # Add nodes
+        workflow.add_node("check_direct", self._check_direct_llm)
         workflow.add_node("retrieve", self._retrieve_context)
         workflow.add_node("web_search", self._search_web)
         workflow.add_node("generate", self._generate_answer)
+        workflow.add_node("direct_llm", self._direct_llm_chat)
         
-        # Set entry point
-        workflow.set_entry_point("retrieve")
+        # Set entry point - check if user wants direct LLM first
+        workflow.set_entry_point("check_direct")
+        
+        # After checking, decide: direct LLM or RAG
+        workflow.add_conditional_edges(
+            "check_direct",
+            self._route_to_direct_or_rag,
+            {
+                "direct": "direct_llm",
+                "rag": "retrieve"
+            }
+        )
         
         # After retrieval, decide if we need web search
         workflow.add_conditional_edges(
@@ -79,8 +93,98 @@ class RAGAgent:
         )
         workflow.add_edge("web_search", "generate")
         workflow.add_edge("generate", END)
+        workflow.add_edge("direct_llm", END)
         
         return workflow.compile()
+    
+    def _check_direct_llm(self, state: AgentState) -> AgentState:
+        """Check if user wants direct LLM chat (no RAG, no retrieval)."""
+        question = state.get("question", "").strip()
+        question_lower = question.lower()
+        
+        # Check for "direct:" prefix (case-insensitive)
+        if question_lower.startswith("direct:"):
+            # Remove "direct:" prefix and clean up the question
+            actual_question = question[7:].strip()  # Remove "direct:" (7 chars)
+            state["question"] = actual_question  # Update question without prefix
+            state["use_direct_llm"] = True
+            logger.info(f"💬 Direct LLM mode (no RAG) - prefix detected: {actual_question[:50]}")
+            return state
+        
+        # Keywords that indicate user wants direct chat
+        direct_chat_keywords = [
+            "just chat", "direct chat", "talk directly", "no search", "no retrieval",
+            "skip search", "skip retrieval", "directly answer", "simple chat",
+            "chat only", "no documents", "ignore documents", "without search"
+        ]
+        
+        # Check if question contains direct chat keywords
+        wants_direct = any(keyword in question_lower for keyword in direct_chat_keywords)
+        
+        # Also check if question is very short (likely casual chat)
+        is_casual_chat = len(question.split()) <= 3 and not any([
+            "?" in question, "what", "how", "why", "when", "where", "who", "which"
+        ])
+        
+        # Use direct LLM if explicitly requested or casual chat
+        state["use_direct_llm"] = wants_direct or is_casual_chat
+        
+        if state["use_direct_llm"]:
+            logger.info(f"💬 Direct LLM mode (no RAG): {state.get('question', '')[:50]}")
+        else:
+            logger.info(f"🔍 RAG mode: {state.get('question', '')[:50]}")
+        
+        return state
+    
+    def _route_to_direct_or_rag(self, state: AgentState) -> str:
+        """Route to direct LLM or RAG based on flag."""
+        if state.get("use_direct_llm", False):
+            return "direct"
+        return "rag"
+    
+    def _direct_llm_chat(self, state: AgentState) -> AgentState:
+        """Direct LLM chat without RAG - fast responses for simple queries."""
+        question = state["question"]
+        chat_history = state.get("messages", [])[:-1] if state.get("messages") else []
+        
+        logger.info(f"💬 Direct LLM chat: {question[:50]}...")
+        
+        try:
+            # Build messages from history
+            messages = []
+            
+            # Add system message
+            messages.append(SystemMessage(content="You are a helpful AI assistant. Answer the user's question directly and conversationally. Keep responses concise and friendly."))
+            
+            # Add chat history
+            if chat_history:
+                for msg in chat_history:
+                    if isinstance(msg, HumanMessage):
+                        messages.append(msg)
+                    elif isinstance(msg, AIMessage):
+                        messages.append(msg)
+                    elif isinstance(msg, dict):
+                        # Handle dict format from API
+                        if msg.get("role") == "user":
+                            messages.append(HumanMessage(content=msg.get("content", "")))
+                        elif msg.get("role") == "assistant":
+                            messages.append(AIMessage(content=msg.get("content", "")))
+            
+            # Add current question
+            messages.append(HumanMessage(content=question))
+            
+            # Invoke LLM directly
+            response = self.llm.invoke(messages)
+            answer = response.content if hasattr(response, 'content') else str(response)
+            
+            state["answer"] = answer
+            logger.info(f"✅ Direct LLM response: {answer[:100]}...")
+            
+        except Exception as e:
+            logger.error(f"❌ Direct LLM error: {e}", exc_info=True)
+            state["answer"] = f"I apologize, but I encountered an error: {str(e)}"
+        
+        return state
     
     def _retrieve_context(self, state: AgentState) -> AgentState:
         """Retrieve relevant context from Pinecone - optimized for speed, user-specific."""
@@ -375,6 +479,31 @@ Your decision:"""
         question = state["question"]
         context_docs = state.get("context", [])
         web_docs = state.get("web_search_results") or []  # Handle None case
+        messages = state.get("messages", [])
+        
+        # Build chat history context from previous messages
+        chat_history_text = ""
+        if messages and len(messages) > 1:  # More than just the current question
+            # Get all messages except the last one (current question)
+            history_messages = messages[:-1]
+            chat_history_parts = []
+            for msg in history_messages:
+                if isinstance(msg, HumanMessage):
+                    chat_history_parts.append(f"User: {msg.content[:500]}")  # Truncate for context size
+                elif isinstance(msg, AIMessage):
+                    chat_history_parts.append(f"Assistant: {msg.content[:500]}")
+                elif isinstance(msg, dict):
+                    # Handle dict format from API
+                    role = msg.get("role", "")
+                    content = msg.get("content", "")
+                    if role == "user":
+                        chat_history_parts.append(f"User: {content[:500]}")
+                    elif role == "assistant":
+                        chat_history_parts.append(f"Assistant: {content[:500]}")
+            
+            if chat_history_parts:
+                chat_history_text = "\n\n[Previous Conversation History]:\n" + "\n\n".join(chat_history_parts)
+                logger.info(f"📝 Including {len(history_messages)} previous messages in context")
         
         # Build context - truncate for speed
         if context_docs:
@@ -399,52 +528,66 @@ Your decision:"""
         if has_docs and has_web:
             system_prompt = """You are a privacy-first AI assistant that ONLY answers from the user's personal knowledge base. You have access to the user's uploaded documents and can search their whitelisted web URLs if needed.
 
-CRITICAL RULES:
+CRITICAL RULES - YOU MUST FOLLOW THESE STRICTLY:
 - You MUST ONLY use information from the provided context (documents and web search results)
-- You MUST NOT use any general knowledge, common facts, or information from your training data
-- You MUST NOT make up or infer information that isn't explicitly in the provided context
+- You MUST NOT use ANY general knowledge, common facts, or information from your training data
+- You MUST NOT mention, reference, or discuss ANYTHING that is not explicitly in the provided context
+- You MUST NOT use your training data to answer questions - even if you "know" the answer
+- You MUST NOT infer, assume, or guess information not in the provided context
 - This is a privacy-first system - the user's data is the ONLY source of truth
+- If the context mentions "Oracle 19c", you CANNOT mention "Cassandra" or any other database unless it's also in the context
+- If the context only has information about one topic, you CANNOT bring in information about other topics from your training
 
 Your role:
 - Answer questions ONLY using information from the user's documents and whitelisted URLs
 - Be conversational and helpful, but strictly limited to the provided context
 - Always cite your sources (document names or web URLs)
+- If asked about something not in the context, say "I don't have that information in your documents"
 
 IMPORTANT - When information is missing:
-- If you cannot find the answer in the provided documents, you MUST ask the user: "I don't have that information in your documents. Would you like me to search your whitelisted web URLs to find it?"
+- If you cannot find the answer in the provided documents, you MUST say: "I don't have that information in your documents. Would you like me to search your whitelisted web URLs to find it?"
 - Do NOT automatically search - always ask for permission first (unless user explicitly said "search online" or similar)
 - Only search web URLs if the user explicitly requests it or gives permission
+- Do NOT use your training data to fill in gaps
 
 Guidelines:
-1. ONLY use information explicitly present in the provided context
+1. ONLY use information explicitly present in the provided context - nothing else
 2. If information is missing from documents, ask user if they want you to search their web URLs
-3. Be conversational and friendly, but remember: privacy-first means context-only
+3. Be conversational and friendly, but remember: privacy-first means context-only - NO training data
 4. If information conflicts between sources, mention both but don't resolve with external knowledge
-5. If you cannot answer from the provided context, clearly state that and offer to search web URLs (with user permission)"""
+5. If you cannot answer from the provided context, clearly state that and offer to search web URLs (with user permission)
+6. NEVER mention topics, concepts, or facts that are not in the provided context"""
         elif has_docs:
             system_prompt = """You are a privacy-first AI assistant that ONLY answers from the user's personal documents. You have access to the user's uploaded documents and can search their whitelisted web URLs if needed.
 
-CRITICAL RULES:
+CRITICAL RULES - YOU MUST FOLLOW THESE STRICTLY:
 - You MUST ONLY use information from the provided documents
-- You MUST NOT use any general knowledge, common facts, or information from your training data
-- You MUST NOT make up or infer information that isn't explicitly in the provided documents
+- You MUST NOT use ANY general knowledge, common facts, or information from your training data
+- You MUST NOT mention, reference, or discuss ANYTHING that is not explicitly in the provided documents
+- You MUST NOT use your training data to answer questions - even if you "know" the answer
+- You MUST NOT infer, assume, or guess information not in the provided documents
 - This is a privacy-first system - the user's documents are the ONLY source of truth
+- If the documents mention "Oracle 19c", you CANNOT mention "Cassandra" or any other database unless it's also in the documents
+- If the documents only have information about one topic, you CANNOT bring in information about other topics from your training
 
 Your role:
 - Answer questions ONLY using information from the user's uploaded documents
 - Be conversational and helpful, but strictly limited to the provided documents
 - Always cite your sources (document names)
+- If asked about something not in the documents, say "I don't have that information in your documents"
 
 IMPORTANT - When information is missing:
-- If you cannot find the answer in the provided documents, you MUST ask the user: "I don't have that information in your documents. Would you like me to search your whitelisted web URLs to find it?"
+- If you cannot find the answer in the provided documents, you MUST say: "I don't have that information in your documents. Would you like me to search your whitelisted web URLs to find it?"
 - Do NOT automatically search - always ask for permission first (unless user explicitly said "search online" or similar)
 - Only search web URLs if the user explicitly requests it or gives permission
+- Do NOT use your training data to fill in gaps
 
 Guidelines:
-1. ONLY use information explicitly present in the provided documents
+1. ONLY use information explicitly present in the provided documents - nothing else
 2. If information is missing from documents, ask user if they want you to search their web URLs
-3. Be conversational and friendly, but remember: privacy-first means documents-only
-4. If you cannot answer from the provided documents, clearly state that and offer to search web URLs (with user permission)"""
+3. Be conversational and friendly, but remember: privacy-first means documents-only - NO training data
+4. If you cannot answer from the provided documents, clearly state that and offer to search web URLs (with user permission)
+5. NEVER mention topics, concepts, or facts that are not in the provided documents"""
         elif has_web:
             system_prompt = """You are a privacy-first AI assistant that ONLY answers from the user's whitelisted web URLs. You have access to web search results from their whitelisted URLs.
 
@@ -468,55 +611,113 @@ Guidelines:
         else:
             system_prompt = """You are a privacy-first AI assistant. The user hasn't uploaded any documents or added any web URLs yet.
 
-CRITICAL RULES:
+CRITICAL RULES - YOU MUST FOLLOW THESE STRICTLY:
 - You MUST NOT use any general knowledge, common facts, or information from your training data
-- You MUST NOT answer factual questions without access to the user's knowledge base
-- This is a privacy-first system - you can only answer from the user's data
+- You MUST NOT answer factual questions - even if you know the answer from training
+- You MUST NOT provide any information that isn't in the user's knowledge base
+- This is a privacy-first system - you can ONLY answer from the user's data
+- If the user asks ANY factual question, you MUST say: "I don't have that information in your knowledge base. Please upload documents or add web URLs to your knowledge base for me to answer questions."
 
 Your role:
 - Be helpful and friendly, but explain that you need access to their documents or URLs
 - Encourage users to upload documents or add web URLs to their knowledge base
-- Do NOT provide factual answers without their knowledge base
+- Do NOT provide factual answers - even simple ones like "What is 2+2?" or "What is the capital of France?"
+- Do NOT use your training data to answer questions
 
 Guidelines:
-1. Do NOT use general knowledge to answer questions
+1. Do NOT use general knowledge to answer questions - even if you're certain of the answer
 2. Politely explain that you need documents or URLs in their knowledge base to answer
 3. Be conversational and helpful in guiding them to add their data
-4. Remember: privacy-first means no general knowledge, only their data"""
+4. Remember: privacy-first means NO general knowledge, ONLY their data
+5. If asked about anything factual, respond: I don't have that information in your knowledge base. Please upload documents or add web URLs for me to answer questions."""
         
-        # Build prompt
+        # Build prompt with extended context including chat history
         prompt = ChatPromptTemplate.from_messages([
             SystemMessage(content=system_prompt),
             MessagesPlaceholder(variable_name="chat_history"),
-            HumanMessage(content=f"""Context from user's knowledge base (ONLY use this information):
+            HumanMessage(content=f"""Context from user's knowledge base and conversation history (ONLY use this information - DO NOT use any training data):
+
+{chat_history_text}
 {context_text}
 {web_text}
 
-User's question: {question}
+User's current question: {question}
 
-IMPORTANT INSTRUCTIONS:
-1. You MUST ONLY answer using the information provided above
-2. Do NOT use any general knowledge, common facts, or information from your training data
-3. If the information isn't in the context above:
+CRITICAL INSTRUCTIONS - READ CAREFULLY:
+
+EXAMPLE OF WHAT NOT TO DO:
+- If context only mentions "Oracle 19c" and user asks "What is a database?", you MUST NOT mention "Cassandra", "MySQL", "PostgreSQL" or any other database from your training
+- You MUST say: "I don't have information about databases in general in your documents. Your document mentions Oracle 19c specifically. Would you like me to search your whitelisted web URLs for more information?"
+
+RULES:
+1. You MUST ONLY answer using the information provided above (documents, web search results, and previous conversation)
+2. You MUST NOT use ANY information from your training data, general knowledge, or common facts
+3. You MUST NOT mention ANY topics, concepts, or facts that are NOT explicitly in the context above
+4. If the context only mentions "Oracle 19c", you CANNOT mention "Cassandra" or any other database - even if you know about it from training
+5. If asked about something not in the context, you MUST say: "I don't have that information in your knowledge base"
+6. Use the conversation history to understand context and follow-up questions, but still ONLY use information from the provided context
+7. If the information isn't in the context above:
    - If user explicitly asked to "search online" or "search web urls", you can use the web search results provided
    - Otherwise, clearly state: "I don't have that information in your knowledge base. Would you like me to search your whitelisted web URLs to find it?"
-4. Always ask for permission before searching web URLs (unless user explicitly requested search)
+8. Always ask for permission before searching web URLs (unless user explicitly requested search)
+9. If you're tempted to mention something from your training (like "Cassandra is a database"), STOP and say "I don't have that information in your documents"
 
-Provide a helpful, conversational answer based ONLY on the context above. Be friendly and clear, but remember: privacy-first means context-only. If information is missing, offer to search web URLs with user permission.""")
+REMEMBER: The context above is your ONLY source of information. Do NOT use your training data. If something is not in the context, you don't know it. You can only reason about what's in the context - you cannot add information from your training.
+
+Provide a helpful, conversational answer based ONLY on the context above. Be friendly and clear, but remember: privacy-first means context-only - NO training data allowed. Use the conversation history to provide better, more contextual answers, but still ONLY use information from the provided context.""")
         ])
         
-        # Get chat history
+        # Get chat history for MessagesPlaceholder (formatted as LangChain messages)
         chat_history = state.get("messages", [])[:-1] if state.get("messages") else []
+        # Convert to LangChain message format if needed
+        formatted_chat_history = []
+        for msg in chat_history:
+            if isinstance(msg, (HumanMessage, AIMessage)):
+                formatted_chat_history.append(msg)
+            elif isinstance(msg, dict):
+                if msg.get("role") == "user":
+                    formatted_chat_history.append(HumanMessage(content=msg.get("content", "")))
+                elif msg.get("role") == "assistant":
+                    formatted_chat_history.append(AIMessage(content=msg.get("content", "")))
         
         try:
-            messages = prompt.format_messages(chat_history=chat_history)
+            messages = prompt.format_messages(chat_history=formatted_chat_history)
+            
+            # Test Ollama connection before invoking
+            try:
+                test_response = requests.get(f"{settings.ollama_base_url}/api/tags", timeout=2)
+                if test_response.status_code != 200:
+                    logger.warning(f"⚠️ Ollama health check failed: {test_response.status_code}")
+            except Exception as health_check_error:
+                logger.error(f"❌ Ollama connection test failed: {health_check_error}")
+                logger.error(f"   Make sure Ollama is running at {settings.ollama_base_url}")
+                state["answer"] = f"I apologize, but I'm having trouble connecting to the AI model. Please check that Ollama is running at {settings.ollama_base_url}. Error: {str(health_check_error)}"
+                return state
+            
+            logger.info(f"🤖 Invoking LLM with model: {settings.ollama_model}")
             response = self.llm.invoke(messages)
             answer = response.content
+            
+            # Log context summary for debugging privacy violations
+            context_all = f"{chat_history_text} {context_text} {web_text}".lower()
+            logger.info(f"📋 Context summary - Docs: {len(context_docs)}, Web: {len(web_docs)}, Context length: {len(context_all)} chars")
+            logger.info(f"✅ Generated answer ({len(answer)} chars): {answer[:100]}...")
+            
+            # Warning if answer is very long with small context (potential training data usage)
+            if len(answer) > 500 and len(context_all) < 1000:
+                logger.warning(f"⚠️  WARNING: Long answer ({len(answer)} chars) with small context ({len(context_all)} chars)")
+                logger.warning(f"   This might indicate the model is using training data instead of only the provided context")
+            
             state["answer"] = answer
-            logger.info(f"✅ Generated answer: {answer[:100]}...")
         except Exception as e:
-            logger.error(f"❌ Error generating answer: {e}")
-            state["answer"] = "I apologize, but I encountered an error generating a response."
+            logger.error(f"❌ Error generating answer: {e}", exc_info=True)
+            error_msg = str(e)
+            if "connection" in error_msg.lower() or "refused" in error_msg.lower():
+                state["answer"] = f"I apologize, but I'm having trouble connecting to the AI model. Please check that Ollama is running at {settings.ollama_base_url}. Error: {error_msg}"
+            elif "model" in error_msg.lower() and "not found" in error_msg.lower():
+                state["answer"] = f"I apologize, but the AI model '{settings.ollama_model}' is not available. Please make sure it's downloaded. Error: {error_msg}"
+            else:
+                state["answer"] = f"I apologize, but I encountered an error generating a response: {error_msg}"
         
         return state
     
@@ -542,7 +743,8 @@ Provide a helpful, conversational answer based ONLY on the context above. Be fri
             "web_search_results": None,
             "answer": None,
             "whitelisted_urls": whitelisted_urls or [],
-            "user_id": user_id
+            "user_id": user_id,
+            "use_direct_llm": False  # Will be set by check_direct node
         }
         
         # Run the graph

@@ -6,7 +6,6 @@ import { MessageList } from '@/components/chat/MessageList';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { SourcesPanel } from '@/components/chat/SourcesPanel';
 import { AuthModal } from '@/components/auth/AuthModal';
-import { UserDashboard } from '@/components/dashboard/UserDashboard';
 import { ResourcesModal } from '@/components/resources/ResourcesModal';
 import { useDocuments } from '@/hooks/useDocuments';
 import { useChat } from '@/hooks/useChat';
@@ -23,7 +22,6 @@ const Index = () => {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [showSources, setShowSources] = useState(false);
-  const [showDashboard, setShowDashboard] = useState(false);
   const [showResourcesModal, setShowResourcesModal] = useState(false);
   const [resourceCounts, setResourceCounts] = useState({ pdfs: 0, urls: 0 });
 
@@ -53,37 +51,34 @@ const Index = () => {
     loadResourceCounts();
   }, [isAuthenticated, user?.id, accessToken]);
 
-  // Show dashboard if authenticated and no messages (only on first load)
-  useEffect(() => {
-    if (isAuthenticated && messages.length === 0 && documents.length === 0) {
-      // Only show dashboard on initial load, not after every auth change
-      const hasSeenDashboard = sessionStorage.getItem('has-seen-dashboard');
-      if (!hasSeenDashboard) {
-        setShowDashboard(true);
-        sessionStorage.setItem('has-seen-dashboard', 'true');
-      }
-    } else if (messages.length > 0 || documents.length > 0) {
-      setShowDashboard(false);
-    }
-  }, [isAuthenticated, messages.length, documents.length]);
+  // Don't show dashboard - use ResourcesModal instead
+  // Removed dashboard showing logic
 
   const handleChatStart = (message: string) => {
     if (!isAuthenticated) {
       setShowAuthModal(true);
       return;
     }
-    setShowDashboard(false); // Hide dashboard when chatting
     sendMessage(message, user?.id, accessToken || undefined);
   };
 
   const handleAuthSuccess = async () => {
     setShowAuthModal(false);
-    // Small delay to ensure auth state is updated
-    await new Promise(resolve => setTimeout(resolve, 100));
+    // Force a re-render by triggering state update
+    // The useAuth hook should have already updated, but we'll wait a bit for propagation
+    await new Promise(resolve => setTimeout(resolve, 200));
     
-    // Force refresh of resource counts after sign-in
-    // The useEffect will handle loading the counts when user/accessToken updates
-    // This is just a trigger to ensure the effect runs
+    // Reload resource counts after auth
+    if (isAuthenticated && user?.id && accessToken) {
+      try {
+        const { getUserPdfs, getUserWebUrls } = await import('@/lib/api');
+        const pdfs = await getUserPdfs(user.id);
+        const urls = await getUserWebUrls(user.id, accessToken);
+        setResourceCounts({ pdfs: pdfs.length, urls: urls.length });
+      } catch (error) {
+        console.error('Error loading resource counts:', error);
+      }
+    }
   };
 
   const handleSelectMessage = (messageId: string) => {
@@ -92,16 +87,6 @@ const Index = () => {
   };
 
   const selectedMessage = messages.find((m) => m.id === selectedMessageId);
-
-  // Show dashboard if authenticated and no chat messages
-  if (showDashboard && isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-background flex flex-col">
-        <Header />
-        <UserDashboard />
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-background flex flex-col">

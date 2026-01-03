@@ -10,6 +10,7 @@ import tempfile
 import os
 import json
 import uuid
+import requests
 from pathlib import Path
 
 from app.config import settings
@@ -37,10 +38,10 @@ app = FastAPI(
     description="AI-powered RAG backend with Pinecone vector store"
 )
 
-# Verify database connection on startup
+# Verify database connection and Ollama on startup
 @app.on_event("startup")
 async def startup_event():
-    """Verify database connection on startup."""
+    """Verify database connection and Ollama on startup."""
     try:
         logger.info("🔄 Verifying database connection...")
         success = run_migrations_with_service_role()
@@ -48,6 +49,44 @@ async def startup_event():
             logger.info("✅ Database connection verified")
     except Exception as e:
         logger.error(f"❌ Database connection error: {e}", exc_info=True)
+    
+    # Verify Ollama connection
+    try:
+        import requests
+        ollama_url = settings.ollama_base_url
+        logger.info(f"🔄 Verifying Ollama connection at {ollama_url}...")
+        response = requests.get(f"{ollama_url}/api/tags", timeout=5)
+        if response.status_code == 200:
+            logger.info("✅ Ollama is running and responding")
+            # Check if required models are available
+            models = response.json().get("models", [])
+            model_names = [m.get("name", "") for m in models]
+            # Check for the configured model (supports variants like qwen2.5:0.5b, qwen2.5:1.5b, etc.)
+            model_found = False
+            model_base = settings.ollama_model.split(":")[0]  # Get base name (e.g., "qwen2.5" from "qwen2.5:0.5b")
+            for model_name in model_names:
+                if settings.ollama_model in model_name or model_name.startswith(model_base):
+                    model_found = True
+                    logger.info(f"✅ Required model '{settings.ollama_model}' (or variant) is available: {model_name}")
+                    break
+            
+            if not model_found:
+                logger.warning(f"⚠️ Required model '{settings.ollama_model}' not found. Available models: {model_names}")
+                logger.warning(f"   Run: ollama pull {settings.ollama_model}")
+            if settings.ollama_embedding_model in model_names:
+                logger.info(f"✅ Embedding model '{settings.ollama_embedding_model}' is available")
+            else:
+                logger.warning(f"⚠️ Embedding model '{settings.ollama_embedding_model}' not found. Available models: {model_names}")
+                logger.warning(f"   Run: ollama pull {settings.ollama_embedding_model}")
+        else:
+            logger.warning(f"⚠️ Ollama responded with status {response.status_code}")
+    except requests.exceptions.ConnectionError:
+        logger.error(f"❌ Cannot connect to Ollama at {settings.ollama_base_url}")
+        logger.error("   Make sure Ollama is running: ollama serve")
+        logger.error("   Chat functionality will not work until Ollama is available")
+    except Exception as e:
+        logger.warning(f"⚠️ Ollama verification failed: {e}")
+        logger.warning("   Chat functionality may not work until Ollama is available")
 
 # CORS
 app.add_middleware(
@@ -111,8 +150,9 @@ async def upload_pdf(
             logger.info(f"📥 Received PDF: {file.filename} ({len(content)} bytes) -> {pdf_path}")
             
             # Save PDF to database if user_id provided
+            pdf_db_id = None
             if user_id:
-                user_service.add_pdf(
+                pdf_db_id = user_service.add_pdf(
                     user_id=user_id,
                     pdf_name=file.filename,  # Original filename
                     pdf_path=str(pdf_path),  # Full path in resources/
@@ -123,9 +163,10 @@ async def upload_pdf(
             yield f"data: {json.dumps({'stage': 'uploading', 'progress': 100, 'message': 'Upload complete'})}\n\n"
             
             # Stream processing progress with user_id for per-user namespace
+            # Include pdf_id in metadata so we can delete embeddings for this specific PDF later
             async for update in pdf_processor.process_pdf_stream(
                 str(pdf_path),
-                metadata={"filename": file.filename},
+                metadata={"filename": file.filename, "pdf_id": pdf_db_id} if pdf_db_id else {"filename": file.filename},
                 user_id=user_id
             ):
                 # Format as SSE

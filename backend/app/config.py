@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     
     # Embeddings (Ollama)
     ollama_base_url: str = "http://localhost:11434"
-    ollama_embedding_model: str = "nomic-embed-text"
-    ollama_model: str = "llama3.1"  # For chat/LLM
+    ollama_embedding_model: str = Field(default="nomic-embed-text", env="OLLAMA_EMBEDDING_MODEL")
+    ollama_model: str = Field(default="qwen2.5:0.5b", env="OLLAMA_MODEL")  # Ultra-lightweight and fast model (~0.3GB)
     
     # Web Search (Tavily)
     tavily_api_key: Optional[str] = None
@@ -72,6 +72,8 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in v.split(",") if origin.strip()]
     
     model_config = SettingsConfigDict(
+        # .env file is optional - if it doesn't exist, use environment variables instead
+        # Priority: 1) Environment variables, 2) .env file (if exists), 3) Defaults
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,

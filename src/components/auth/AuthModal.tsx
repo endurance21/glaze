@@ -30,13 +30,13 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
     setIsLoading(true);
 
     try {
-      const result = await signUp(formData.email, formData.password, formData.name);
-      // Auto-login after signup (result already contains session)
+      await signUp(formData.email, formData.password, formData.name);
+      // Wait for auth state to update
+      await new Promise(resolve => setTimeout(resolve, 300));
       onSuccess();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign up failed');
-    } finally {
       setIsLoading(false);
     }
   };
@@ -48,13 +48,12 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
 
     try {
       await signIn(formData.email, formData.password);
-      // Small delay to ensure state propagation
-      await new Promise(resolve => setTimeout(resolve, 100));
+      // Wait for auth state to update
+      await new Promise(resolve => setTimeout(resolve, 300));
       onSuccess();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed');
-    } finally {
       setIsLoading(false);
     }
   };

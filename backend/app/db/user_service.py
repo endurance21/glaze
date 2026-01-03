@@ -94,8 +94,17 @@ class UserService:
             return False
     
     def clear_all_resources(self, user_id: str) -> bool:
-        """Clear all user resources (PDFs and web URLs)."""
+        """Clear all user resources (PDFs, web URLs, and Pinecone embeddings)."""
         try:
+            # Delete all Pinecone embeddings for this user
+            try:
+                from app.services.pinecone_store import pinecone_store
+                pinecone_store.delete_by_user(user_id)
+                logger.info(f"✅ Deleted all Pinecone embeddings for user: {user_id}")
+            except Exception as e:
+                logger.warning(f"⚠️  Failed to delete Pinecone embeddings: {e}")
+                # Continue with file and DB deletion even if Pinecone deletion fails
+            
             # Get all PDFs to delete files
             pdfs = self.get_pdfs(user_id)
             for pdf in pdfs:
@@ -114,7 +123,7 @@ class UserService:
             return False
     
     def delete_pdf(self, user_id: str, pdf_id: str) -> bool:
-        """Delete a specific PDF (file and DB record)."""
+        """Delete a specific PDF (file, DB record, and Pinecone embeddings)."""
         try:
             # Get PDF info first
             result = self.supabase.table("user_pdfs").select("*").eq("id", pdf_id).eq("user_id", user_id).execute()
@@ -125,6 +134,16 @@ class UserService:
             
             pdf = result.data[0]
             pdf_path = pdf["pdf_path"]
+            pdf_name = pdf["pdf_name"]
+            
+            # Delete from Pinecone (embeddings) first - using PDF ID to target only this PDF's embeddings
+            try:
+                from app.services.pinecone_store import pinecone_store
+                pinecone_store.delete_by_pdf_id(pdf_id=pdf_id, user_id=user_id)
+                logger.info(f"✅ Deleted Pinecone embeddings for PDF ID: {pdf_id}")
+            except Exception as e:
+                logger.warning(f"⚠️  Failed to delete Pinecone embeddings: {e}")
+                # Continue with file and DB deletion even if Pinecone deletion fails
             
             # Delete file
             self.delete_pdf_file(pdf_path)
@@ -132,7 +151,7 @@ class UserService:
             # Delete from DB
             self.supabase.table("user_pdfs").delete().eq("id", pdf_id).eq("user_id", user_id).execute()
             
-            logger.info(f"✅ Deleted PDF: {pdf['pdf_name']} (ID: {pdf_id})")
+            logger.info(f"✅ Deleted PDF: {pdf_name} (ID: {pdf_id})")
             return True
         except Exception as e:
             logger.error(f"❌ Error deleting PDF: {e}")

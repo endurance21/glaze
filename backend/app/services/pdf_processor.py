@@ -82,6 +82,9 @@ class PDFProcessor:
                 # Add user_id to metadata for filtering (backup to namespace)
                 if user_id:
                     chunk.metadata["user_id"] = user_id
+                # Add PDF ID if provided in metadata (for deletion)
+                if "pdf_id" in base_metadata:
+                    chunk.metadata["pdf_id"] = base_metadata["pdf_id"]
                 if "page" not in chunk.metadata:
                     chunk.metadata["page"] = None
             
@@ -183,6 +186,9 @@ class PDFProcessor:
                     "source_type": "pdf",
                     "source": Path(file_path).name,
                 })
+                # Add PDF ID if provided in metadata (for deletion)
+                if "pdf_id" in base_metadata:
+                    chunk.metadata["pdf_id"] = base_metadata["pdf_id"]
                 # Preserve page number if available
                 if "page" not in chunk.metadata:
                     chunk.metadata["page"] = None

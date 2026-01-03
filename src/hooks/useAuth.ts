@@ -21,26 +21,6 @@ export function useAuth() {
     isAuthenticated: false,
   });
 
-  useEffect(() => {
-    // Load from localStorage immediately (optimistic load)
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored) as AuthState;
-        // Set state immediately for better UX
-        setAuthState(parsed);
-        // Then verify token in background
-        verifyToken(parsed.accessToken).then((valid) => {
-          if (!valid || !parsed.user) {
-            clearAuth();
-          }
-        });
-      } catch {
-        clearAuth();
-      }
-    }
-  }, []);
-
   const verifyToken = async (token: string | null): Promise<boolean> => {
     if (!token) return false;
     try {
@@ -55,6 +35,67 @@ export function useAuth() {
       return false;
     }
   };
+
+  const clearAuth = useCallback(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    setAuthState({
+      user: null,
+      accessToken: null,
+      isAuthenticated: false,
+    });
+    // Dispatch custom event to notify other components
+    window.dispatchEvent(new Event('auth-changed'));
+  }, []);
+
+  useEffect(() => {
+    // Load from localStorage immediately (optimistic load)
+    const loadAuth = () => {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored) as AuthState;
+          // Set state immediately for better UX
+          setAuthState(parsed);
+          // Then verify token in background
+          verifyToken(parsed.accessToken).then((valid) => {
+            if (!valid || !parsed.user) {
+              clearAuth();
+            }
+          });
+        } catch {
+          clearAuth();
+        }
+      } else {
+        setAuthState({
+          user: null,
+          accessToken: null,
+          isAuthenticated: false,
+        });
+      }
+    };
+
+    loadAuth();
+
+    // Listen for storage changes (when auth is updated in another component/tab)
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) {
+        loadAuth();
+      }
+    };
+
+    // Listen for custom auth events (for same-tab updates)
+    const handleAuthChange = () => {
+      loadAuth();
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('auth-changed', handleAuthChange);
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('auth-changed', handleAuthChange);
+    };
+  }, [clearAuth]);
 
   const signUp = async (email: string, password: string, name: string) => {
     try {
@@ -82,8 +123,11 @@ export function useAuth() {
       // Set state directly - this ensures immediate update
       setAuthState(auth);
       
+      // Dispatch custom event to notify other components
+      window.dispatchEvent(new Event('auth-changed'));
+      
       // Force a small delay to ensure state propagation, then return
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setTimeout(resolve, 50));
       
       return auth;
     } catch (error) {
@@ -117,8 +161,11 @@ export function useAuth() {
       // Set state directly - this ensures immediate update
       setAuthState(auth);
       
+      // Dispatch custom event to notify other components
+      window.dispatchEvent(new Event('auth-changed'));
+      
       // Force a small delay to ensure state propagation, then return
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setTimeout(resolve, 50));
       
       return auth;
     } catch (error) {
@@ -139,16 +186,7 @@ export function useAuth() {
 
   const signOut = useCallback(() => {
     clearAuth();
-  }, []);
-
-  const clearAuth = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setAuthState({
-      user: null,
-      accessToken: null,
-      isAuthenticated: false,
-    });
-  };
+  }, [clearAuth]);
 
   return {
     ...authState,

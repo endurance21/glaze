@@ -1,0 +1,56 @@
+version: '3.8'
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: personal-ai-assistant
+    ports:
+      - "0.0.0.0:5001:5001"
+    # Load environment variables from .env files if they exist (OPTIONAL)
+    # If .env files don't exist, Docker Compose will gracefully skip them
+    # and use external environment variables instead (from shell or deployment platform)
+    # This makes the setup flexible for both local dev (.env files) and production (external env vars)
+    env_file:
+      - backend/.env  # Optional - skipped if doesn't exist
+      - .env          # Optional - skipped if doesn't exist
+    environment:
+      - ENVIRONMENT=production
+      - OLLAMA_BASE_URL=http://localhost:11434
+      - PORT=5001
+      # Environment variables can come from:
+      # 1. .env files (if they exist) - loaded via env_file above
+      # 2. External environment variables (set in shell or deployment platform)
+      # 3. Direct environment: section below
+      # 
+      # Required variables (must be provided via .env or external env):
+      # - PINECONE_API_KEY
+      # - PINECONE_INDEX_NAME
+      # - SUPABASE_URL
+      # - SUPABASE_KEY
+      # - SUPABASE_SERVICE_ROLE_KEY
+      # 
+      # Optional variables:
+      # - TAVILY_API_KEY
+      # - CORS_ORIGINS_STR
+      # - AUTH_REDIRECT_URL
+      # - OLLAMA_EMBEDDING_MODEL
+      # - OLLAMA_MODEL
+    volumes:
+      # Persist Ollama models
+      - ollama-data:/root/.ollama
+      # Persist resources (PDFs)
+      - ./resources:/app/resources
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  ollama-data:
+    driver: local
+
