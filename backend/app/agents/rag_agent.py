@@ -518,29 +518,8 @@ Your decision:"""
         web_docs = state.get("web_search_results") or []  # Handle None case
         messages = state.get("messages", [])
         
-        # Build chat history context from previous messages
-        chat_history_text = ""
-        if messages and len(messages) > 1:  # More than just the current question
-            # Get all messages except the last one (current question)
-            history_messages = messages[:-1]
-            chat_history_parts = []
-            for msg in history_messages:
-                if isinstance(msg, HumanMessage):
-                    chat_history_parts.append(f"User: {msg.content[:500]}")  # Truncate for context size
-                elif isinstance(msg, AIMessage):
-                    chat_history_parts.append(f"Assistant: {msg.content[:500]}")
-                elif isinstance(msg, dict):
-                    # Handle dict format from API
-                    role = msg.get("role", "")
-                    content = msg.get("content", "")
-                    if role == "user":
-                        chat_history_parts.append(f"User: {content[:500]}")
-                    elif role == "assistant":
-                        chat_history_parts.append(f"Assistant: {content[:500]}")
-            
-            if chat_history_parts:
-                chat_history_text = "\n\n[Previous Conversation History]:\n" + "\n\n".join(chat_history_parts)
-                logger.info(f"📝 Including {len(history_messages)} previous messages in context")
+        # DO NOT use chat history - only use current retrieved context
+        # This ensures the LLM only answers from current documents/web results, not previous conversations
         
         # Build context - truncate for speed
         if context_docs:
@@ -600,12 +579,14 @@ Guidelines:
 CRITICAL RULES - YOU MUST FOLLOW THESE STRICTLY:
 - You MUST ONLY use information from the provided documents
 - You MUST NOT use ANY general knowledge, common facts, or information from your training data
+- You MUST NOT use ANY information from previous conversation history - only use the current retrieved documents
 - You MUST NOT mention, reference, or discuss ANYTHING that is not explicitly in the provided documents
 - You MUST NOT use your training data to answer questions - even if you "know" the answer
 - You MUST NOT infer, assume, or guess information not in the provided documents
 - This is a privacy-first system - the user's documents are the ONLY source of truth
 - If the documents mention "Oracle 19c", you CANNOT mention "Cassandra" or any other database unless it's also in the documents
 - If the documents only have information about one topic, you CANNOT bring in information about other topics from your training
+- DO NOT reference or use information from previous messages in the conversation - only use the current retrieved documents
 
 Your role:
 - Answer questions ONLY using information from the user's uploaded documents
@@ -668,13 +649,11 @@ Guidelines:
 4. Remember: privacy-first means NO general knowledge, ONLY their data
 5. If asked about anything factual, respond: I don't have that information in your knowledge base. Please upload documents or add web URLs for me to answer questions."""
         
-        # Build prompt with extended context including chat history
+        # Build prompt - DO NOT include chat history, only use current retrieved context
         prompt = ChatPromptTemplate.from_messages([
             SystemMessage(content=system_prompt),
-            MessagesPlaceholder(variable_name="chat_history"),
-            HumanMessage(content=f"""Context from user's knowledge base and conversation history (ONLY use this information - DO NOT use any training data):
+            HumanMessage(content=f"""Context from user's knowledge base (ONLY use this information - DO NOT use any training data or previous conversation):
 
-{chat_history_text}
 {context_text}
 {web_text}
 
@@ -687,12 +666,12 @@ EXAMPLE OF WHAT NOT TO DO:
 - You MUST say: "I don't have information about databases in general in your documents. Your document mentions Oracle 19c specifically. Would you like me to search your whitelisted web URLs for more information?"
 
 RULES:
-1. You MUST ONLY answer using the information provided above (documents, web search results, and previous conversation)
+1. You MUST ONLY answer using the information provided above (documents and web search results) - DO NOT use previous conversation history
 2. You MUST NOT use ANY information from your training data, general knowledge, or common facts
 3. You MUST NOT mention ANY topics, concepts, or facts that are NOT explicitly in the context above
 4. If the context only mentions "Oracle 19c", you CANNOT mention "Cassandra" or any other database - even if you know about it from training
 5. If asked about something not in the context, you MUST say: "I don't have that information in your knowledge base"
-6. Use the conversation history to understand context and follow-up questions, but still ONLY use information from the provided context
+6. DO NOT use previous conversation history - only use the current retrieved documents and web search results
 7. If the information isn't in the context above:
    - If user explicitly asked to "search online" or "search web urls", you can use the web search results provided
    - Otherwise, clearly state: "I don't have that information in your knowledge base. Would you like me to search your whitelisted web URLs to find it?"
@@ -701,24 +680,13 @@ RULES:
 
 REMEMBER: The context above is your ONLY source of information. Do NOT use your training data. If something is not in the context, you don't know it. You can only reason about what's in the context - you cannot add information from your training.
 
-Provide a helpful, conversational answer based ONLY on the context above. Be friendly and clear, but remember: privacy-first means context-only - NO training data allowed. Use the conversation history to provide better, more contextual answers, but still ONLY use information from the provided context.""")
+Provide a helpful, conversational answer based ONLY on the context above. Be friendly and clear, but remember: privacy-first means context-only - NO training data and NO previous conversation history allowed. ONLY use information from the current retrieved documents and web search results.""")
         ])
         
-        # Get chat history for MessagesPlaceholder (formatted as LangChain messages)
-        chat_history = state.get("messages", [])[:-1] if state.get("messages") else []
-        # Convert to LangChain message format if needed
-        formatted_chat_history = []
-        for msg in chat_history:
-            if isinstance(msg, (HumanMessage, AIMessage)):
-                formatted_chat_history.append(msg)
-            elif isinstance(msg, dict):
-                if msg.get("role") == "user":
-                    formatted_chat_history.append(HumanMessage(content=msg.get("content", "")))
-                elif msg.get("role") == "assistant":
-                    formatted_chat_history.append(AIMessage(content=msg.get("content", "")))
-        
+        # DO NOT use chat history - only use current question and retrieved context
+        # This ensures answers are based only on current documents/web results
         try:
-            messages = prompt.format_messages(chat_history=formatted_chat_history)
+            messages = prompt.format_messages()
             
             # Test Ollama connection before invoking
             try:
@@ -736,7 +704,7 @@ Provide a helpful, conversational answer based ONLY on the context above. Be fri
             answer = response.content
             
             # Log context summary for debugging privacy violations
-            context_all = f"{chat_history_text} {context_text} {web_text}".lower()
+            context_all = f"{context_text} {web_text}".lower()
             logger.info(f"📋 Context summary - Docs: {len(context_docs)}, Web: {len(web_docs)}, Context length: {len(context_all)} chars")
             logger.info(f"✅ Generated answer ({len(answer)} chars): {answer[:100]}...")
             
