@@ -152,7 +152,27 @@ const Index = () => {
                 selectedMessageId={selectedMessageId || undefined}
               />
               <div className="p-4 border-t border-border">
-                <div className="max-w-3xl mx-auto">
+                <div className="max-w-3xl mx-auto space-y-3">
+                  {/* Resources Button */}
+                  {isAuthenticated && (
+                    <div className="flex items-center justify-center">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowResourcesModal(true)}
+                        className="gap-2"
+                      >
+                        <FileText className="h-4 w-4" />
+                        <Globe className="h-4 w-4" />
+                        My Resources
+                        {(resourceCounts.pdfs > 0 || resourceCounts.urls > 0) && (
+                          <span className="ml-1 px-1.5 py-0.5 text-xs bg-primary text-primary-foreground rounded-full">
+                            {resourceCounts.pdfs + resourceCounts.urls}
+                          </span>
+                        )}
+                      </Button>
+                    </div>
+                  )}
                   <ChatInput 
                     onSend={(message) => sendMessage(message, user?.id, accessToken || undefined)} 
                     disabled={isStreaming} 
@@ -183,7 +203,9 @@ const Index = () => {
               isOpen={showResourcesModal} 
               onClose={() => {
                 setShowResourcesModal(false);
-                // Reload counts after modal closes (in case resources were deleted)
+              }}
+              onResourceChange={() => {
+                // Reload counts when resources change
                 if (isAuthenticated && user?.id && accessToken) {
                   import('@/lib/api').then(({ getUserPdfs, getUserWebUrls }) => {
                     getUserPdfs(user.id).then(pdfs => {
@@ -193,7 +215,7 @@ const Index = () => {
                     });
                   });
                 }
-              }} 
+              }}
             />
     </div>
   );

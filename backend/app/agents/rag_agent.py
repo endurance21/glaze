@@ -779,7 +779,14 @@ Provide a helpful, conversational answer based ONLY on the context above. Be fri
         try:
             # Run the graph to get the answer with whitelisted URLs and user_id
             result = await self.run(question, chat_history, whitelisted_urls=whitelisted_urls, user_id=user_id)
-            answer = result.get("answer", "")
+            answer = result.get("answer")
+            
+            # Handle None or empty answer
+            if not answer:
+                answer = "I don't have any information about this in your documents or whitelisted web URLs. I can only provide answers based on information from your uploaded documents or your whitelisted web URLs. Please upload relevant documents or add web URLs to search, or ask me something that relates to the information you've already provided."
+            
+            # Ensure answer is a string
+            answer = str(answer) if answer else ""
             
             # Stream character by character for real-time feel
             for char in answer:

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import {
@@ -9,8 +9,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { FileText, Globe, Loader2, X } from 'lucide-react';
-import { apiConfig } from '@/lib/api';
+import { FileText, Globe, Loader2, X, Upload, Link as LinkIcon, Plus } from 'lucide-react';
+import { apiConfig, uploadPDF, addWebUrl, ProgressUpdate } from '@/lib/api';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
 
 interface PDF {
   id: string;
@@ -29,15 +31,24 @@ interface WebUrl {
 interface ResourcesModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onResourceChange?: () => void; // Callback when resources are added/deleted
 }
 
-export function ResourcesModal({ isOpen, onClose }: ResourcesModalProps) {
+export function ResourcesModal({ isOpen, onClose, onResourceChange }: ResourcesModalProps) {
   const { user, accessToken } = useAuth();
   const [pdfs, setPdfs] = useState<PDF[]>([]);
   const [webUrls, setWebUrls] = useState<WebUrl[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [deletingPdfId, setDeletingPdfId] = useState<string | null>(null);
   const [deletingUrl, setDeletingUrl] = useState<string | null>(null);
+  const [showAddPdf, setShowAddPdf] = useState(false);
+  const [showAddUrl, setShowAddUrl] = useState(false);
+  const [urlInput, setUrlInput] = useState('');
+  const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [addingUrl, setAddingUrl] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<ProgressUpdate | null>(null);
+  const [uploadingFileName, setUploadingFileName] = useState<string>('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen && user?.id) {
@@ -89,6 +100,7 @@ export function ResourcesModal({ isOpen, onClose }: ResourcesModalProps) {
 
       if (response.ok) {
         setPdfs(pdfs.filter((pdf) => pdf.id !== pdfId));
+        onResourceChange?.();
       } else {
         alert('Failed to delete PDF');
       }
@@ -116,6 +128,7 @@ export function ResourcesModal({ isOpen, onClose }: ResourcesModalProps) {
 
       if (response.ok) {
         setWebUrls(webUrls.filter((item) => item.url !== url));
+        onResourceChange?.();
       } else {
         alert('Failed to delete URL');
       }
@@ -124,6 +137,78 @@ export function ResourcesModal({ isOpen, onClose }: ResourcesModalProps) {
       alert('Error deleting URL');
     } finally {
       setDeletingUrl(null);
+    }
+  };
+
+  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && user?.id) {
+      handlePdfUpload(file);
+    }
+    if (e.target) {
+      e.target.value = '';
+    }
+  }, [user?.id]);
+
+  const handlePdfUpload = async (file: File) => {
+    if (!user?.id) return;
+
+    setUploadingPdf(true);
+    setUploadingFileName(file.name);
+    setUploadProgress({ stage: 'chunking', progress: 0, message: 'Starting upload...' });
+    setShowAddPdf(false);
+    
+    try {
+      await uploadPDF(
+        file,
+        (update: ProgressUpdate) => {
+          setUploadProgress(update);
+        },
+        user.id
+      );
+      // Reload PDFs
+      await loadUserData();
+      onResourceChange?.();
+      // Keep progress showing for a moment to show success
+      if (uploadProgress && uploadProgress.result) {
+        setUploadProgress({ 
+          stage: 'ready', 
+          progress: 100, 
+          message: 'Upload complete!',
+          result: uploadProgress.result
+        });
+      }
+    } catch (error) {
+      console.error('Error uploading PDF:', error);
+      setUploadProgress({ stage: 'error', progress: 0, message: `Error: ${error instanceof Error ? error.message : 'Failed to upload PDF'}` });
+      alert('Failed to upload PDF. Please try again.');
+    } finally {
+      setUploadingPdf(false);
+      // Clear progress after a delay
+      setTimeout(() => {
+        setUploadProgress(null);
+        setUploadingFileName('');
+      }, 2000);
+    }
+  };
+
+  const handleUrlAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!urlInput.trim() || !user?.id || !accessToken) return;
+
+    setAddingUrl(true);
+    try {
+      await addWebUrl(urlInput.trim(), user.id, accessToken);
+      setUrlInput('');
+      setShowAddUrl(false);
+      // Reload URLs
+      await loadUserData();
+      onResourceChange?.();
+    } catch (error) {
+      console.error('Error adding URL:', error);
+      alert('Failed to add URL. Please try again.');
+    } finally {
+      setAddingUrl(false);
     }
   };
 
@@ -144,10 +229,88 @@ export function ResourcesModal({ isOpen, onClose }: ResourcesModalProps) {
         <div className="space-y-6 mt-4">
           {/* PDFs */}
           <div>
-            <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
-              <FileText className="h-5 w-5" />
-              PDFs ({pdfs.length})
-            </h3>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-lg font-semibold flex items-center gap-2">
+                <FileText className="h-5 w-5" />
+                PDFs ({pdfs.length})
+              </h3>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setShowAddPdf(!showAddPdf);
+                  setShowAddUrl(false);
+                }}
+                className="gap-2"
+              >
+                <Plus className="h-4 w-4" />
+                Add PDF
+              </Button>
+            </div>
+            
+            {showAddPdf && !uploadingPdf && (
+              <div className="mb-4 p-4 border rounded-lg bg-muted/50">
+                <div className="flex items-center gap-2 mb-2">
+                  <Upload className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-sm font-medium">Upload PDF</span>
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf"
+                  onChange={handleFileSelect}
+                  className="hidden"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full"
+                >
+                  <Upload className="h-4 w-4 mr-2" />
+                  Choose PDF File
+                </Button>
+              </div>
+            )}
+            
+            {/* Upload Progress */}
+            {uploadingPdf && uploadProgress && (
+              <div className="mb-4 p-4 border rounded-lg bg-muted/50">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                      <span className="text-sm font-medium">{uploadingFileName}</span>
+                    </div>
+                    <span className="text-xs text-muted-foreground">{uploadProgress.progress}%</span>
+                  </div>
+                  
+                  <Progress value={uploadProgress.progress} className="h-2" />
+                  
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span className="capitalize">{uploadProgress.stage}</span>
+                    {uploadProgress.message && (
+                      <>
+                        <span>•</span>
+                        <span>{uploadProgress.message}</span>
+                      </>
+                    )}
+                  </div>
+                  
+                  {uploadProgress.stage === 'error' && (
+                    <div className="text-xs text-destructive bg-destructive/10 p-2 rounded">
+                      {uploadProgress.message}
+                    </div>
+                  )}
+                  
+                  {uploadProgress.stage === 'ready' && uploadProgress.result && (
+                    <div className="text-xs text-green-600 bg-green-500/10 p-2 rounded">
+                      ✅ Upload complete! {uploadProgress.result.pages} pages, {uploadProgress.result.chunks} chunks indexed.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             {isLoading ? (
               <div className="flex items-center justify-center py-8">
                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -204,10 +367,71 @@ export function ResourcesModal({ isOpen, onClose }: ResourcesModalProps) {
 
           {/* Web URLs */}
           <div>
-            <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
-              <Globe className="h-5 w-5" />
-              Web URLs ({webUrls.length})
-            </h3>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-lg font-semibold flex items-center gap-2">
+                <Globe className="h-5 w-5" />
+                Web URLs ({webUrls.length})
+              </h3>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setShowAddUrl(!showAddUrl);
+                  setShowAddPdf(false);
+                }}
+                className="gap-2"
+              >
+                <Plus className="h-4 w-4" />
+                Add URL
+              </Button>
+            </div>
+            
+            {showAddUrl && (
+              <form onSubmit={handleUrlAdd} className="mb-4 p-4 border rounded-lg bg-muted/50 space-y-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <LinkIcon className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-sm font-medium">Add Web URL</span>
+                </div>
+                <Input
+                  type="url"
+                  placeholder="https://example.com"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  className="w-full"
+                />
+                <div className="flex gap-2">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!urlInput.trim() || addingUrl}
+                    className="flex-1"
+                  >
+                    {addingUrl ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Adding...
+                      </>
+                    ) : (
+                      <>
+                        <LinkIcon className="h-4 w-4 mr-2" />
+                        Add URL
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setShowAddUrl(false);
+                      setUrlInput('');
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
             {isLoading ? (
               <div className="flex items-center justify-center py-8">
                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
