@@ -20,7 +20,6 @@ from app.services.pinecone_store import pinecone_store
 from app.agents.rag_agent import rag_agent
 from app.auth.auth_service import auth_service
 from app.db.user_service import user_service
-from app.db.migrations import run_migrations_with_service_role
 
 logger = setup_logger(__name__)
 
@@ -38,55 +37,8 @@ app = FastAPI(
     description="AI-powered RAG backend with Pinecone vector store"
 )
 
-# Verify database connection and Ollama on startup
-@app.on_event("startup")
-async def startup_event():
-    """Verify database connection and Ollama on startup."""
-    try:
-        logger.info("🔄 Verifying database connection...")
-        success = run_migrations_with_service_role()
-        if success:
-            logger.info("✅ Database connection verified")
-    except Exception as e:
-        logger.error(f"❌ Database connection error: {e}", exc_info=True)
-    
-    # Verify Ollama connection
-    try:
-        import requests
-        ollama_url = settings.ollama_base_url
-        logger.info(f"🔄 Verifying Ollama connection at {ollama_url}...")
-        response = requests.get(f"{ollama_url}/api/tags", timeout=5)
-        if response.status_code == 200:
-            logger.info("✅ Ollama is running and responding")
-            # Check if required models are available
-            models = response.json().get("models", [])
-            model_names = [m.get("name", "") for m in models]
-            # Check for the configured model (supports variants like qwen2.5:0.5b, qwen2.5:1.5b, etc.)
-            model_found = False
-            model_base = settings.ollama_model.split(":")[0]  # Get base name (e.g., "qwen2.5" from "qwen2.5:0.5b")
-            for model_name in model_names:
-                if settings.ollama_model in model_name or model_name.startswith(model_base):
-                    model_found = True
-                    logger.info(f"✅ Required model '{settings.ollama_model}' (or variant) is available: {model_name}")
-                    break
-            
-            if not model_found:
-                logger.warning(f"⚠️ Required model '{settings.ollama_model}' not found. Available models: {model_names}")
-                logger.warning(f"   Run: ollama pull {settings.ollama_model}")
-            if settings.ollama_embedding_model in model_names:
-                logger.info(f"✅ Embedding model '{settings.ollama_embedding_model}' is available")
-            else:
-                logger.warning(f"⚠️ Embedding model '{settings.ollama_embedding_model}' not found. Available models: {model_names}")
-                logger.warning(f"   Run: ollama pull {settings.ollama_embedding_model}")
-        else:
-            logger.warning(f"⚠️ Ollama responded with status {response.status_code}")
-    except requests.exceptions.ConnectionError:
-        logger.error(f"❌ Cannot connect to Ollama at {settings.ollama_base_url}")
-        logger.error("   Make sure Ollama is running: ollama serve")
-        logger.error("   Chat functionality will not work until Ollama is available")
-    except Exception as e:
-        logger.warning(f"⚠️ Ollama verification failed: {e}")
-        logger.warning("   Chat functionality may not work until Ollama is available")
+# Startup checks removed - server starts immediately
+# Database and Ollama checks run in background via start script
 
 # CORS
 app.add_middleware(

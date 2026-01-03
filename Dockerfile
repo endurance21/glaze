@@ -15,9 +15,9 @@ COPY components.json ./
 
 # Install dependencies (use npm ci if lock file exists, otherwise npm install)
 RUN if [ -f package-lock.json ]; then \
-        npm ci; \
+        npm ci --prefer-offline --no-audit; \
     else \
-        npm install; \
+        npm install --prefer-offline --no-audit; \
     fi
 
 # Copy frontend source
@@ -28,24 +28,29 @@ COPY public ./public
 # Build frontend
 RUN npm run build
 
+# Clean up node_modules and npm cache to reduce size
+RUN rm -rf node_modules \
+    && npm cache clean --force \
+    && rm -rf /root/.npm /tmp/*
+
 # Stage 2: Python backend with Ollama
 FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
+# Install system dependencies (minimal set)
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
-    git \
     procps \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
 
-# Install uv
+# Install uv (minimal installation)
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:$PATH"
 
-# Verify uv
-RUN uv --version
+# Verify uv and clean up installer cache
+RUN uv --version && rm -rf /tmp/* /var/tmp/*
 
 # Install Ollama at runtime (commented out to save image size)
 # Ollama will be installed by start_with_ollama.sh script at container startup
@@ -70,12 +75,10 @@ COPY backend/main.py ./backend/
 COPY backend/scripts ./backend/scripts
 COPY backend/README.md backend/
 
-# Copy backend directories (use shell to handle optional files)
-RUN mkdir -p ./backend/agents ./backend/services ./backend/core || true
+# Copy only necessary backend directories
 COPY backend/agents ./backend/agents
 COPY backend/services ./backend/services
 COPY backend/core ./backend/core
-COPY backend/requirements.txt ./backend/
 
 # Copy frontend build from previous stage
 COPY --from=frontend-builder /app/dist ./dist
@@ -88,8 +91,24 @@ WORKDIR /app/backend
 
 # Create virtual environment and install dependencies with uv
 # Use uv's default .venv (recommended approach)
-RUN uv sync --frozen || uv sync
+# Use --no-dev to skip dev dependencies and reduce size
+RUN uv sync --frozen --no-dev || uv sync --no-dev
+
+# Verify uvicorn is installed
 RUN .venv/bin/python -c "import uvicorn; print('✅ uvicorn installed')" || (echo "❌ uvicorn not found after uv sync" && exit 1)
+
+# Aggressively clean up to reduce image size
+RUN find /app -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true \
+    && find /app -type f -name "*.pyc" -delete 2>/dev/null || true \
+    && find /app -type f -name "*.pyo" -delete 2>/dev/null || true \
+    && find /app -type d -name "*.egg-info" -exec rm -rf {} + 2>/dev/null || true \
+    && find /app -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true \
+    && find /app -type d -name "htmlcov" -exec rm -rf {} + 2>/dev/null || true \
+    && rm -rf /root/.cache/uv /root/.cache/pip /root/.cache/hatchling /tmp/* /var/tmp/* 2>/dev/null || true \
+    && rm -rf /app/backend/.venv/lib/python*/site-packages/*/tests 2>/dev/null || true \
+    && rm -rf /app/backend/.venv/lib/python*/site-packages/*/test 2>/dev/null || true \
+    && find /app/backend/.venv -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true \
+    && find /app/backend/.venv -type f -name "*.pyc" -delete 2>/dev/null || true
 
 # Set default environment variables (can be overridden at runtime)
 ENV ENVIRONMENT=production

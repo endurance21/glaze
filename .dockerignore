@@ -51,11 +51,24 @@ logs
 dist
 
 # Resources (PDFs - should use cloud storage)
-resources/*.pdf
+resources/*
+!resources/.gitkeep
 
-# Documentation
+# Documentation (exclude all, only backend/README.md is needed for pyproject.toml)
 *.md
-!README.md
+!backend/README.md
+
+# Large unnecessary files
+backend/venv
+backend/.venv
+backend/__pycache__
+backend/**/__pycache__
+backend/**/*.pyc
+backend/**/*.pyo
+backend/**/*.egg-info
+backend/**/.pytest_cache
+backend/**/htmlcov
+backend/**/.coverage
 
 # Docker
 Dockerfile
