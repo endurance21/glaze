@@ -66,6 +66,7 @@ class RAGAgent:
         workflow.add_node("check_direct", self._check_direct_llm)
         workflow.add_node("retrieve", self._retrieve_context)
         workflow.add_node("web_search", self._search_web)
+        workflow.add_node("check_context", self._check_context_available)
         workflow.add_node("generate", self._generate_answer)
         workflow.add_node("direct_llm", self._direct_llm_chat)
         
@@ -88,10 +89,23 @@ class RAGAgent:
             self._should_search_web,
             {
                 "search": "web_search",
-                "generate": "generate"
+                "check": "check_context"
             }
         )
-        workflow.add_edge("web_search", "generate")
+        
+        # After web search, check context
+        workflow.add_edge("web_search", "check_context")
+        
+        # After checking context, decide: generate or return no info message
+        workflow.add_conditional_edges(
+            "check_context",
+            self._has_context,
+            {
+                "generate": "generate",
+                "no_context": END
+            }
+        )
+        
         workflow.add_edge("generate", END)
         workflow.add_edge("direct_llm", END)
         
@@ -396,7 +410,7 @@ class RAGAgent:
         # If no whitelisted URLs, don't search
         if not whitelisted_urls:
             logger.info("ℹ️ No whitelisted URLs available, skipping web search")
-            return "generate"
+            return "check"
         
         # Check for explicit search requests first
         explicit_search_keywords = [
@@ -414,7 +428,7 @@ class RAGAgent:
         # If no documents found, let LLM ask user for permission to search
         if len(context) == 0:
             logger.info("📡 No documents found, but user hasn't explicitly requested search - let LLM ask")
-            return "generate"
+            return "check"
         
         # Use LLM to decide if we need web search
         try:
@@ -462,17 +476,40 @@ Your decision:"""
                 return "search"
             else:
                 logger.info(f"🤖 LLM decided: Use documents (found {len(context)} docs)")
-                return "generate"
+                return "check"
                 
         except Exception as e:
             logger.error(f"❌ Error in LLM decision: {e}")
             # Fallback: if we have documents, use them; otherwise search
             if len(context) > 0:
                 logger.info(f"⚠️ Fallback: Using {len(context)} documents")
-                return "generate"
+                return "check"
             else:
                 logger.info("⚠️ Fallback: Searching web (no documents)")
                 return "search"
+    
+    def _check_context_available(self, state: AgentState) -> AgentState:
+        """Check if we have any context available (documents or web search results)."""
+        # This node just passes through - the routing function will check
+        return state
+    
+    def _has_context(self, state: AgentState) -> str:
+        """Check if we have any context to work with. If not, return a no-info message."""
+        context_docs = state.get("context", [])
+        web_docs = state.get("web_search_results") or []
+        
+        has_documents = len(context_docs) > 0
+        has_web_results = len(web_docs) > 0
+        
+        if not has_documents and not has_web_results:
+            # No context available - set answer to indicate no information
+            logger.warning("⚠️ No context available: no documents and no web search results")
+            state["answer"] = "I don't have any information about this in your documents or whitelisted web URLs. I can only provide answers based on information from your uploaded documents or your whitelisted web URLs. Please upload relevant documents or add web URLs to search, or ask me something that relates to the information you've already provided."
+            return "no_context"
+        
+        # We have context, proceed to generate
+        logger.info(f"✅ Context available: {len(context_docs)} documents, {len(web_docs)} web results")
+        return "generate"
     
     def _generate_answer(self, state: AgentState) -> AgentState:
         """Generate answer using LLM with context - optimized for speed."""
