@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { apiConfig } from '@/lib/api';
 
 const STORAGE_KEY = 'rag-auth';
 
@@ -24,7 +25,7 @@ export function useAuth() {
   const verifyToken = async (token: string | null): Promise<boolean> => {
     if (!token) return false;
     try {
-      const response = await fetch('http://localhost:5001/auth/verify', {
+      const response = await fetch(`${apiConfig.baseUrl}/auth/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ access_token: token }),
@@ -99,7 +100,7 @@ export function useAuth() {
 
   const signUp = async (email: string, password: string, name: string) => {
     try {
-      const response = await fetch('http://localhost:5001/auth/signup', {
+      const response = await fetch(apiConfig.endpoints.signup, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password, name }),
@@ -137,7 +138,7 @@ export function useAuth() {
 
   const signIn = async (email: string, password: string) => {
     try {
-      const response = await fetch('http://localhost:5001/auth/signin', {
+      const response = await fetch(apiConfig.endpoints.signin, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -175,7 +176,7 @@ export function useAuth() {
 
   const signInWithGoogle = async () => {
     try {
-      const response = await fetch('http://localhost:5001/auth/google');
+      const response = await fetch(apiConfig.endpoints.googleAuth);
       const data = await response.json();
       // Redirect to Google OAuth
       window.location.href = data.url;

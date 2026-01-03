@@ -69,6 +69,30 @@ async def health():
     return {"status": "healthy"}
 
 
+@app.get("/api/config")
+async def get_config(request: Request):
+    """Get frontend configuration (API base URL, etc.)."""
+    # Get API base URL from environment variable or auto-detect
+    api_base_url = settings.api_base_url
+    if not api_base_url:
+        # Auto-detect from request
+        if settings.is_production:
+            # Use the request's origin (scheme + host)
+            scheme = request.url.scheme
+            host = request.url.hostname
+            port = request.url.port
+            if port and port not in ['80', '443']:
+                api_base_url = f"{scheme}://{host}:{port}"
+            else:
+                api_base_url = f"{scheme}://{host}"
+        else:
+            api_base_url = "http://localhost:5001"
+    
+    return JSONResponse(content={
+        "apiBaseUrl": api_base_url
+    })
+
+
 @app.post("/upload")
 async def upload_pdf(
     file: UploadFile = File(...),

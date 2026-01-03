@@ -1,7 +1,56 @@
-// In production when served from same origin, use relative URLs
-// In development or when VITE_API_BASE_URL is set, use that
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 
-  (import.meta.env.PROD ? '' : 'http://localhost:5001');
+// Get API base URL from backend config endpoint
+// This allows the backend to control the API URL via environment variables
+// Priority: 1) VITE_API_BASE_URL env var, 2) Backend /api/config endpoint, 3) Default
+
+// Default URL (used during build and as fallback)
+const getDefaultApiUrl = () => {
+  if (import.meta.env.VITE_API_BASE_URL) {
+    return import.meta.env.VITE_API_BASE_URL;
+  }
+  return import.meta.env.PROD 
+    ? 'https://gobopersonalassistant-production.up.railway.app' 
+    : 'http://localhost:5001';
+};
+
+let API_BASE_URL = getDefaultApiUrl();
+
+// Function to initialize API config from backend
+let configInitialized = false;
+export async function initializeApiConfig(): Promise<void> {
+  if (configInitialized || typeof window === 'undefined') {
+    return;
+  }
+  
+  try {
+    const response = await fetch('/api/config');
+    if (response.ok) {
+      const config = await response.json();
+      if (config.apiBaseUrl) {
+        API_BASE_URL = config.apiBaseUrl;
+        // Update apiConfig
+        apiConfig.baseUrl = API_BASE_URL;
+        // Rebuild endpoints with new base URL
+        apiConfig.endpoints = {
+          upload: `${API_BASE_URL}/upload`,
+          scrape: `${API_BASE_URL}/scrape`,
+          status: (id: string) => `${API_BASE_URL}/status/${id}`,
+          chat: `${API_BASE_URL}/chat`,
+          sources: (messageId: string) => `${API_BASE_URL}/sources/${messageId}`,
+          signup: `${API_BASE_URL}/auth/signup`,
+          signin: `${API_BASE_URL}/auth/signin`,
+          googleAuth: `${API_BASE_URL}/auth/google`,
+          webUrls: (userId: string) => `${API_BASE_URL}/user/web-urls?user_id=${userId}`,
+          pdfs: (userId: string) => `${API_BASE_URL}/user/pdfs?user_id=${userId}`,
+          clearResources: (userId: string) => `${API_BASE_URL}/user/clear-resources?user_id=${userId}`,
+        };
+        configInitialized = true;
+      }
+    }
+  } catch (error) {
+    // If config endpoint fails, use default (already set)
+    console.warn('Failed to fetch API config from backend, using default:', error);
+  }
+}
 
 export const apiConfig = {
   baseUrl: API_BASE_URL,

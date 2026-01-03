@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     pinecone_namespace: Optional[str] = None
     pinecone_host: Optional[str] = None  # For serverless indexes
     
+    # API Base URL (for frontend)
+    api_base_url: str = Field(default="", env="API_BASE_URL")  # If empty, will be auto-detected
+    
     # Embeddings (Ollama)
     ollama_base_url: str = "http://localhost:11434"
     ollama_embedding_model: str = Field(default="nomic-embed-text", env="OLLAMA_EMBEDDING_MODEL")
