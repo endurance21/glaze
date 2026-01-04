@@ -50,6 +50,20 @@ class UserService:
             logger.error(f"❌ Error removing web URL: {e}")
             return False
     
+    def get_existing_pdf_ids(self, user_id: str, pdf_ids: List[str]) -> set:
+        """Check which PDF IDs still exist in the database."""
+        if not pdf_ids:
+            return set()
+        try:
+            result = self.supabase.table("user_pdfs").select("id").eq("user_id", user_id).in_("id", pdf_ids).execute()
+            existing_ids = {row["id"] for row in result.data}
+            logger.info(f"✅ Found {len(existing_ids)}/{len(pdf_ids)} PDFs still exist in database")
+            return existing_ids
+        except Exception as e:
+            logger.error(f"❌ Error checking PDF IDs: {e}")
+            # If error, return empty set to be safe (filter out all)
+            return set()
+    
     # PDFs
     def get_pdfs(self, user_id: str) -> List[dict]:
         """Get user's PDFs."""
