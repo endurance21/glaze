@@ -122,3 +122,4 @@ If you see errors about missing required variables:
 
 This is **not an error**. Docker Compose will skip missing `.env` files and use external environment variables instead. This is the expected behavior for production deployments.
 
+

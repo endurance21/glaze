@@ -53,3 +53,4 @@ class RateLimitError(GoboException):
     def __init__(self, message: str = "Rate limit exceeded", details: Optional[dict] = None):
         super().__init__(message, code="RATE_LIMIT_ERROR", details=details)
 
+

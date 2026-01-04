@@ -70,3 +70,4 @@ class WebSearchService:
 # Global instance
 web_search_service = WebSearchService()
 
+

@@ -37,3 +37,4 @@ def execute_sql_via_rpc(sql: str) -> bool:
         logger.error(f"❌ SQL execution error: {e}")
         return False
 
+

@@ -36,3 +36,4 @@ echo "  Remove:      docker rm -f $CONTAINER_NAME"
 echo "  View logs:   docker logs -f $CONTAINER_NAME"
 echo "  Restart:     docker restart $CONTAINER_NAME"
 
+

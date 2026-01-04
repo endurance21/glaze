@@ -16,3 +16,4 @@ def setup_logger(name: str = __name__) -> logging.Logger:
         logger.setLevel(logging.INFO)
     return logger
 
+

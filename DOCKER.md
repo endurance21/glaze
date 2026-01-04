@@ -278,3 +278,4 @@ docker build --platform linux/amd64 -t personal-ai-assistant:latest .
 3. Deploy to cloud (AWS ECS, Google Cloud Run, etc.)
 4. Set up CI/CD for automated builds
 
+

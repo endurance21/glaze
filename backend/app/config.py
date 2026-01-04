@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     # API Base URL (for frontend)
     api_base_url: str = Field(default="", env="API_BASE_URL")  # If empty, will be auto-detected
     
+    # Google Analytics (optional - for frontend config)
+    ga_measurement_id: Optional[str] = Field(default=None, env="GA_MEASUREMENT_ID")
+    
     # Embeddings (Ollama)
     ollama_base_url: str = "http://localhost:11434"
     ollama_embedding_model: str = Field(default="nomic-embed-text", env="OLLAMA_EMBEDDING_MODEL")

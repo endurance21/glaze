@@ -267,3 +267,4 @@ async def check_ollama():
 3. Test embeddings and LLM functionality
 4. If issues occur, consider switching to remote Ollama or cloud services
 
+

@@ -52,3 +52,4 @@ echo "Ollama PID: $OLLAMA_PID"
 # Keep Ollama running in background
 wait $OLLAMA_PID
 
+

@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { ChatMessage, streamChat, getSources, Source } from '@/lib/api';
+import { analytics } from '@/lib/analytics';
 
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -15,6 +16,9 @@ export function useChat() {
 
     setMessages((prev) => [...prev, userMessage]);
     setIsStreaming(true);
+    
+    // Track chat message
+    analytics.trackChatMessage(userId, content.length);
 
     const assistantMessage: ChatMessage = {
       id: crypto.randomUUID(),

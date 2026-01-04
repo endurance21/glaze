@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiConfig } from '@/lib/api';
+import { analytics } from '@/lib/analytics';
 
 const STORAGE_KEY = 'rag-auth';
 
@@ -127,6 +128,9 @@ export function useAuth() {
       // Dispatch custom event to notify other components
       window.dispatchEvent(new Event('auth-changed'));
       
+      // Track signup
+      analytics.trackSignup(data.user.id, 'email');
+      
       // Force a small delay to ensure state propagation, then return
       await new Promise(resolve => setTimeout(resolve, 50));
       
@@ -164,6 +168,9 @@ export function useAuth() {
       
       // Dispatch custom event to notify other components
       window.dispatchEvent(new Event('auth-changed'));
+      
+      // Track login
+      analytics.trackLogin(data.user.id, 'email');
       
       // Force a small delay to ensure state propagation, then return
       await new Promise(resolve => setTimeout(resolve, 50));

@@ -69,9 +69,32 @@ async def health():
     return {"status": "healthy"}
 
 
+@app.post("/api/analytics")
+async def track_analytics(request: Request):
+    """Receive analytics events from frontend."""
+    try:
+        data = await request.json()
+        events = data.get("events", [])
+        
+        # Log analytics events (you can store in database, send to external service, etc.)
+        logger.info(f"📊 Analytics: Received {len(events)} events")
+        for event in events:
+            event_name = event.get("event", "unknown")
+            user_id = event.get("user_id")
+            logger.debug(f"  - {event_name} (user: {user_id or 'anonymous'})")
+        
+        # TODO: Store in database or send to analytics service
+        # Example: Store in Supabase, send to PostHog, Mixpanel, etc.
+        
+        return JSONResponse(content={"status": "ok", "events_received": len(events)})
+    except Exception as e:
+        logger.error(f"❌ Analytics error: {e}", exc_info=True)
+        return JSONResponse(content={"status": "error", "message": str(e)}, status_code=500)
+
+
 @app.get("/api/config")
 async def get_config(request: Request):
-    """Get frontend configuration (API base URL, etc.)."""
+    """Get frontend configuration (API base URL, Google Analytics, etc.)."""
     # Get API base URL from environment variable or auto-detect
     api_base_url = settings.api_base_url
     if not api_base_url:
@@ -88,9 +111,15 @@ async def get_config(request: Request):
         else:
             api_base_url = "http://localhost:5001"
     
-    return JSONResponse(content={
+    config = {
         "apiBaseUrl": api_base_url
-    })
+    }
+    
+    # Add Google Analytics Measurement ID if configured
+    if settings.ga_measurement_id:
+        config["gaMeasurementId"] = settings.ga_measurement_id
+    
+    return JSONResponse(content=config)
 
 
 @app.post("/upload")

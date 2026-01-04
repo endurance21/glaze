@@ -95,11 +95,11 @@ const Index = () => {
         resourceCounts={resourceCounts}
       />
       
-      <main className="flex-1 pt-16 flex">
-        <div className="flex-1 flex flex-col">
+      <main className="flex-1 pt-16 flex overflow-hidden">
+        <div className="flex-1 flex flex-col min-h-0">
           {/* Upload Section - shown when no messages */}
           {messages.length === 0 && (
-            <div className="flex-1 flex flex-col items-center justify-center p-8">
+            <div className="flex-1 flex flex-col items-center justify-center p-8 overflow-y-auto">
               <div className="text-center mb-8 max-w-xl stagger-children">
                 <h1 className="text-4xl font-semibold text-foreground mb-4">
                   Privacy First AI Chat, Your Data
@@ -145,13 +145,15 @@ const Index = () => {
           {/* Chat Section - shown when there are messages */}
           {messages.length > 0 && (
             <>
-              <MessageList
-                messages={messages}
-                isStreaming={isStreaming}
-                onSelectMessage={handleSelectMessage}
-                selectedMessageId={selectedMessageId || undefined}
-              />
-              <div className="p-4 border-t border-border">
+              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <MessageList
+                  messages={messages}
+                  isStreaming={isStreaming}
+                  onSelectMessage={handleSelectMessage}
+                  selectedMessageId={selectedMessageId || undefined}
+                />
+              </div>
+              <div className="flex-shrink-0 p-4 border-t border-border bg-background">
                 <div className="max-w-3xl mx-auto space-y-3">
                   {/* Resources Button */}
                   {isAuthenticated && (

@@ -13,6 +13,7 @@ import { FileText, Globe, Loader2, X, Upload, Link as LinkIcon, Plus } from 'luc
 import { apiConfig, uploadPDF, addWebUrl, ProgressUpdate } from '@/lib/api';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
+import { analytics } from '@/lib/analytics';
 
 interface PDF {
   id: string;
@@ -204,6 +205,9 @@ export function ResourcesModal({ isOpen, onClose, onResourceChange }: ResourcesM
       // Reload URLs
       await loadUserData();
       onResourceChange?.();
+      
+      // Track web URL addition
+      analytics.trackWebUrlAdd(user.id);
     } catch (error) {
       console.error('Error adding URL:', error);
       alert('Failed to add URL. Please try again.');

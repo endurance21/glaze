@@ -157,3 +157,4 @@ The `start_with_ollama.sh` script handles runtime installation:
 **Runtime Additions**: ~550-650 MB  
 **Total Container**: ~2-3 GB
 
+

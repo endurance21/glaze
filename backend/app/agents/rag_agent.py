@@ -21,11 +21,12 @@ class AgentState(TypedDict):
     messages: Annotated[List, add_messages]
     question: str
     context: List[Document]
+    docs_by_source: Optional[dict]  # Documents grouped by PDF source
     web_search_results: Optional[List[Document]]
     answer: Optional[str]
     whitelisted_urls: Optional[List[str]]  # User's whitelisted URLs
     user_id: Optional[str]  # User ID for per-user document isolation
-    use_direct_llm: bool  # Flag to bypass RAG and use direct LLM
+    wants_data_summary: bool  # Flag to generate data summary
 
 
 class RAGAgent:
@@ -63,22 +64,22 @@ class RAGAgent:
         workflow = StateGraph(AgentState)
         
         # Add nodes
-        workflow.add_node("check_direct", self._check_direct_llm)
+        workflow.add_node("check_routing", self._check_data_summary_or_rag)
         workflow.add_node("retrieve", self._retrieve_context)
         workflow.add_node("web_search", self._search_web)
         workflow.add_node("check_context", self._check_context_available)
         workflow.add_node("generate", self._generate_answer)
-        workflow.add_node("direct_llm", self._direct_llm_chat)
+        workflow.add_node("data_summary", self._generate_data_summary)
         
-        # Set entry point - check if user wants direct LLM first
-        workflow.set_entry_point("check_direct")
+        # Set entry point - check if user wants data summary or RAG
+        workflow.set_entry_point("check_routing")
         
-        # After checking, decide: direct LLM or RAG
+        # After checking, decide: data summary or RAG
         workflow.add_conditional_edges(
-            "check_direct",
-            self._route_to_direct_or_rag,
+            "check_routing",
+            self._route_to_summary_or_rag,
             {
-                "direct": "direct_llm",
+                "summary": "data_summary",
                 "rag": "retrieve"
             }
         )
@@ -107,114 +108,361 @@ class RAGAgent:
         )
         
         workflow.add_edge("generate", END)
-        workflow.add_edge("direct_llm", END)
+        workflow.add_edge("data_summary", END)
         
         return workflow.compile()
     
-    def _check_direct_llm(self, state: AgentState) -> AgentState:
-        """Check if user wants direct LLM chat (no RAG, no retrieval)."""
+    def _check_data_summary_or_rag(self, state: AgentState) -> AgentState:
+        """Use LLM to intelligently decide: data summary or RAG (personal data)."""
         question = state.get("question", "").strip()
         question_lower = question.lower()
         
-        # Check for "direct:" prefix (case-insensitive)
-        if question_lower.startswith("direct:"):
-            # Remove "direct:" prefix and clean up the question
-            actual_question = question[7:].strip()  # Remove "direct:" (7 chars)
-            state["question"] = actual_question  # Update question without prefix
-            state["use_direct_llm"] = True
-            logger.info(f"💬 Direct LLM mode (no RAG) - prefix detected: {actual_question[:50]}")
-            return state
-        
-        # Keywords that indicate user wants direct chat
-        direct_chat_keywords = [
-            "just chat", "direct chat", "talk directly", "no search", "no retrieval",
-            "skip search", "skip retrieval", "directly answer", "simple chat",
-            "chat only", "no documents", "ignore documents", "without search"
-        ]
-        
-        # Check if question contains direct chat keywords
-        wants_direct = any(keyword in question_lower for keyword in direct_chat_keywords)
-        
-        # Also check if question is very short (likely casual chat)
-        is_casual_chat = len(question.split()) <= 3 and not any([
-            "?" in question, "what", "how", "why", "when", "where", "who", "which"
-        ])
-        
-        # Use direct LLM if explicitly requested or casual chat
-        state["use_direct_llm"] = wants_direct or is_casual_chat
-        
-        if state["use_direct_llm"]:
-            logger.info(f"💬 Direct LLM mode (no RAG): {state.get('question', '')[:50]}")
-        else:
-            logger.info(f"🔍 RAG mode: {state.get('question', '')[:50]}")
-        
-        return state
+        # Use LLM to intelligently decide the routing (no hardcoded keywords)
+        try:
+            # Get context about user's indexed data
+            user_id = state.get("user_id")
+            whitelisted_urls = state.get("whitelisted_urls") or []
+            
+            # Check if user has indexed data
+            has_indexed_data = False
+            pdf_count = 0
+            if user_id:
+                try:
+                    sample_docs = pinecone_store.get_all_documents(user_id=user_id, limit=1)
+                    if sample_docs:
+                        has_indexed_data = True
+                        # Count unique PDFs (approximate from sample)
+                        unique_sources = set()
+                        for doc in sample_docs[:10]:  # Check first 10 docs
+                            source = doc.metadata.get('source', '')
+                            if source:
+                                unique_sources.add(source.split('/')[-1] if '/' in source else source)
+                        pdf_count = len(unique_sources)
+                except Exception as e:
+                    logger.debug(f"Could not check indexed data: {e}")
+            
+            # Build context about user's data
+            data_context = []
+            if has_indexed_data:
+                data_context.append(f"- User has indexed {pdf_count} PDF document(s) in their knowledge base")
+            if whitelisted_urls:
+                data_context.append(f"- User has {len(whitelisted_urls)} whitelisted web URL(s) configured for search")
+            if not has_indexed_data and not whitelisted_urls:
+                data_context.append("- User has not yet indexed any documents or configured web URLs")
+            
+            data_context_str = "\n".join(data_context) if data_context else "- No indexed data available"
+            
+            decision_prompt = f"""You are a routing assistant for a secure, boundary-first AI chat platform. Analyze the user's question and decide how to handle it.
+
+IMPORTANT PLATFORM CONTEXT:
+- This is a SECURE and BOUNDARY-FIRST AI chat platform
+- Users are here to query their OWN indexed data, not the outside world
+- The platform prioritizes the user's personal data over general knowledge
+- All responses should be grounded in the user's indexed data when possible
+
+User's indexed data status:
+{data_context_str}
+
+User's question: "{question}"
+
+You have access to:
+1. User's personal documents (PDFs) stored in their knowledge base
+2. User's whitelisted web URLs for search (only these URLs can be searched)
+
+SECURITY & BOUNDARY RULES:
+- Always use the user's indexed data (RAG or data_summary)
+- The platform is designed to help users query their own data
+- All questions should be answered using the user's data
+
+Decide which path to take:
+
+
+OPTION 1 - "data_summary": Generate summary of all user's data
+- User wants to know WHAT data/documents they have (META question about the collection itself)
+- User asks to list, summarize, or describe their knowledge base
+- User asks about the collection/inventory of their data, not the content
+- This is asking ABOUT the collection itself, not the content inside
+- CRITICAL: ANY question containing "summary", "all data", "all the data", "uploaded", "have uploaded", "my data", "what data", "what documents" should go to data_summary
+- Examples: 
+  * "What data do you have?"
+  * "Tell me about my documents"
+  * "What's in my knowledge base?"
+  * "List my PDFs"
+  * "What kind of data do I have?"
+  * "Can you give me summary of all the data I have"
+  * "Give me a summary of my data"
+  * "Summary of all my documents"
+  * "What documents have I uploaded?"
+  * "Show me what I have in my knowledge base"
+  * "give me summary of all the data i have uploaded"
+  * "summary of all the data i have uploaded to"
+  * "what data have i uploaded"
+  * "tell me about all my data"
+
+OPTION 2 - "rag": Use RAG with document retrieval and web search
+- User is asking questions ABOUT THE CONTENT of their personal documents/data
+- User wants specific information from their uploaded PDFs
+- User wants to search their whitelisted web URLs for specific information
+- This is asking about what's INSIDE the documents, not what documents exist
+- Examples: 
+  * "What does my document say about X?"
+  * "Search my URLs for Y"
+  * "According to my PDFs, what is Z?"
+  * "What is mentioned about Oracle in my documents?"
+  * "What information do you have about database configuration?"
+  * "what is the report about?"
+
+
+CRITICAL DISTINCTION - READ CAREFULLY:
+- "data_summary" = User asks "WHAT documents/data do I have?" or "WHAT'S IN my knowledge base?" (meta question about the collection/inventory)
+  * KEYWORDS that indicate data_summary: "summary", "all data", "all the data", "uploaded", "have uploaded", "my data", "what data", "what documents", "list my", "tell me about my"
+  * If question contains ANY of these keywords, it MUST be "data_summary"
+- "rag" = User asks "WHAT'S IN my documents/data?" or "WHAT INFORMATION is in my documents?" (content question about specific information)
+  * This is the DEFAULT option - use this for any question about the content of their data
+
+BOUNDARY-FIRST RULES:
+1. Always use the user's indexed data (RAG or data_summary)
+2. If question mentions "summary", "all data", "uploaded", "my data" - it MUST be "data_summary"
+3. For all other questions about their data, use "rag"
+4. This platform is designed to help users query their own data
+
+KEY RULE: If the user is asking about their data collection, what they have uploaded, what documents exist, or wants a summary/list of their data - choose "data_summary". Questions like "give me summary of all the data i have uploaded" MUST be "data_summary". All other questions about their data should use "rag".
+
+Respond with ONLY one word: "data_summary" or "rag"
+
+Your decision:"""
+            
+            response = self.llm.invoke(decision_prompt)
+            decision = response.content.strip().lower()
+
+            logger.info(f"💬 LLM decision: '{decision}' for question: '{question[:50]}'")
+            
+            # Parse decision - pure LLM-based, but with fallback checks for common patterns
+            decision_clean = decision.strip().lower()
+            question_lower = question.lower()
+            
+            # Fallback: If question clearly asks for data summary, override
+            data_summary_indicators = ["summary", "all data", "all the data", "uploaded", "have uploaded", "my data", "what data", "what documents"]
+            if any(indicator in question_lower for indicator in data_summary_indicators):
+                if "rag" in decision_clean:
+                    logger.warning(f"⚠️ LLM incorrectly chose rag for data summary question, overriding to data_summary")
+                state["wants_data_summary"] = True
+                logger.info(f"📊 Override: Data summary mode - {question[:50]}")
+            # Check for data_summary
+            elif "data_summary" in decision_clean or (decision_clean == "summary" and any(indicator in question_lower for indicator in data_summary_indicators)):
+                state["wants_data_summary"] = True
+                logger.info(f"📊 LLM decided: Data summary mode - {question[:50]}")
+            # Default to RAG (for all other questions about their data)
+            else:
+                    state["wants_data_summary"] = False
+                    logger.info(f"🔍 LLM decided: RAG mode - {question[:50]}")
+                
+        except Exception as e:
+            logger.error(f"❌ Error in LLM routing decision: {e}", exc_info=True)
+            # Fallback: default to RAG for safety (always use personal data)
+            state["wants_data_summary"] = False
+            logger.info(f"⚠️ Fallback: Using RAG mode (error in decision)")        
+
     
-    def _route_to_direct_or_rag(self, state: AgentState) -> str:
-        """Route to direct LLM or RAG based on flag."""
-        if state.get("use_direct_llm", False):
-            return "direct"
+    def _route_to_summary_or_rag(self, state: AgentState) -> str:
+        """Route to data summary or RAG based on flags."""
+        if state.get("wants_data_summary", False):
+            return "summary"
         return "rag"
     
-    def _direct_llm_chat(self, state: AgentState) -> AgentState:
-        """Direct LLM chat without RAG - fast responses for simple queries."""
-        question = state["question"]
-        chat_history = state.get("messages", [])[:-1] if state.get("messages") else []
+    def _generate_data_summary(self, state: AgentState) -> AgentState:
+        """Generate a comprehensive summary of all PDFs and web URLs in user's knowledge base.
+        Retrieves all relevant details and prepares a detailed summary."""
+        user_id = state.get("user_id")
+        whitelisted_urls = state.get("whitelisted_urls") or []
+        question = state.get("question", "")
         
-        logger.info(f"💬 Direct LLM chat: {question[:50]}...")
+        logger.info(f"📊 Generating comprehensive data summary for user {user_id}")
         
         try:
-            # Build messages from history
-            messages = []
+            # First, get a sample of documents to identify unique PDF sources
+            sample_docs = pinecone_store.get_all_documents(user_id=user_id, limit=50)
             
-            # Add system message
-            messages.append(SystemMessage(content="You are a helpful AI assistant. Answer the user's question directly and conversationally. Keep responses concise and friendly."))
+            # Group by PDF source to get list of unique PDFs
+            from collections import defaultdict
+            unique_sources = set()
+            for doc in sample_docs:
+                source = doc.metadata.get('source', 'Unknown')
+                if '/' in source:
+                    pdf_name = source.split('/')[-1]  # Get filename
+                else:
+                    pdf_name = source
+                unique_sources.add(pdf_name)
             
-            # Add chat history
-            if chat_history:
-                for msg in chat_history:
-                    if isinstance(msg, HumanMessage):
-                        messages.append(msg)
-                    elif isinstance(msg, AIMessage):
-                        messages.append(msg)
-                    elif isinstance(msg, dict):
-                        # Handle dict format from API
-                        if msg.get("role") == "user":
-                            messages.append(HumanMessage(content=msg.get("content", "")))
-                        elif msg.get("role") == "assistant":
-                            messages.append(AIMessage(content=msg.get("content", "")))
+            logger.info(f"📄 Found {len(unique_sources)} different documents")
             
-            # Add current question
-            messages.append(HumanMessage(content=question))
+            # For each PDF source, query Pinecone with a summary-focused query
+            docs_by_source = defaultdict(list)
+            summary_query = "give me summary of this pdf document overview main topics key information"
             
-            # Invoke LLM directly
-            response = self.llm.invoke(messages)
-            answer = response.content if hasattr(response, 'content') else str(response)
+            for pdf_name in unique_sources:
+                logger.info(f"   🔍 Querying for summary of document...")
+                # Query with summary-focused query to get most relevant chunks for summarization
+                pdf_docs = pinecone_store.search(
+                    query=f"{summary_query} {pdf_name}",
+                    user_id=user_id,
+                    k=10  # Get top 10 most relevant chunks per PDF
+                )
+                
+                # Filter to only include chunks from this specific PDF
+                filtered_docs = []
+                for doc in pdf_docs:
+                    doc_source = doc.metadata.get('source', 'Unknown')
+                    doc_pdf_name = doc_source.split('/')[-1] if '/' in doc_source else doc_source
+                    if doc_pdf_name == pdf_name:
+                        filtered_docs.append(doc)
+                
+                if filtered_docs:
+                    docs_by_source[pdf_name] = filtered_docs
+                    logger.info(f"   ✅ Found {len(filtered_docs)} relevant chunks")
+                else:
+                    # Fallback: if no results, try a more generic query
+                    generic_docs = pinecone_store.search(
+                        query=pdf_name,
+                        user_id=user_id,
+                        k=5
+                    )
+                    # Filter again
+                    for doc in generic_docs:
+                        doc_source = doc.metadata.get('source', 'Unknown')
+                        doc_pdf_name = doc_source.split('/')[-1] if '/' in doc_source else doc_source
+                        if doc_pdf_name == pdf_name:
+                            filtered_docs.append(doc)
+                    if filtered_docs:
+                        docs_by_source[pdf_name] = filtered_docs
+                        logger.info(f"   ✅ Found {len(filtered_docs)} chunks (fallback query)")
             
-            state["answer"] = answer
-            logger.info(f"✅ Direct LLM response: {answer[:100]}...")
+            logger.info(f"📚 Retrieved chunks from {len(docs_by_source)} PDFs")
+            
+            # Build detailed PDF summaries with more context
+            pdf_summaries = []
+            for pdf_name, pdf_docs in docs_by_source.items():
+                logger.info(f"   Analyzing document ({len(pdf_docs)} chunks)...")
+                
+                # Get more chunks for better understanding (up to 20 chunks per PDF)
+                sample_chunks = pdf_docs[:20]
+                combined_content = " ".join([doc.page_content[:800] for doc in sample_chunks])
+                
+                # Use LLM to generate a detailed summary for this PDF
+                pdf_summary_prompt = f"""Based on the following content from a document, provide a comprehensive 3-4 sentence summary that describes:
+1. What the document is about (topic, subject matter)
+2. Key themes or topics covered
+3. Type of information it contains
+
+Content from the document:
+{combined_content[:3000]}
+
+Provide a clear, user-friendly summary. Do NOT mention filenames, technical details, or internal identifiers. Just describe what the document contains."""
+                
+                try:
+                    pdf_summary_response = self.llm.invoke(pdf_summary_prompt)
+                    pdf_summary = pdf_summary_response.content if hasattr(pdf_summary_response, 'content') else str(pdf_summary_response)
+                except Exception as e:
+                    logger.warning(f"Failed to generate summary: {e}")
+                    pdf_summary = "A document covering various topics with technical information and documentation."
+                
+                pdf_summaries.append({
+                    "index": len(pdf_summaries) + 1,
+                    "summary": pdf_summary
+                })
+                logger.info(f"   ✅ Document {len(pdf_summaries)}: {pdf_summary[:150]}...")
+            
+            # Build web URLs summary with descriptions if possible
+            web_urls_info = []
+            if whitelisted_urls:
+                logger.info(f"   🔗 Processing {len(whitelisted_urls)} URLs...")
+                for url in whitelisted_urls:
+                    web_urls_info.append({
+                        "url": url
+                    })
+            
+            # Generate comprehensive, detailed summary
+            summary_prompt = f"""You are a helpful AI assistant. The user asked: "{question}"
+
+You have analyzed their documents and web URLs. Provide a friendly, comprehensive, and detailed summary.
+
+Documents ({len(pdf_summaries)} total):
+{chr(10).join([f"{pdf['index']}. {pdf['summary']}" for pdf in pdf_summaries]) if pdf_summaries else "No documents uploaded yet."}
+
+Web URLs ({len(whitelisted_urls)} total):
+{chr(10).join([f"- {url_info['url']}" for url_info in web_urls_info]) if web_urls_info else "No web URLs configured."}
+
+Provide a detailed, friendly response that:
+1. Greets the user and acknowledges their question
+2. Provides a comprehensive overview of each document with clear descriptions
+3. Mentions the web URLs if any
+4. Gives a sense of the scope and type of information available
+5. Encourages them to ask specific questions about their documents
+6. Be informative and detailed (4-6 paragraphs), but still conversational
+
+IMPORTANT:
+- Do NOT mention filenames, UUIDs, internal identifiers, or technical details
+- Do NOT mention "knowledge base", "indexed", "chunks", or any technical terms
+- Just describe the documents naturally (e.g., "You have a document about...", "One of your documents contains...")
+- Keep it user-friendly and conversational
+
+Your response:"""
+            
+            summary_response = self.llm.invoke(summary_prompt)
+            summary = summary_response.content if hasattr(summary_response, 'content') else str(summary_response)
+            
+            state["answer"] = summary
+            logger.info(f"✅ Generated data summary: {len(pdf_summaries)} PDFs, {len(whitelisted_urls)} URLs")
             
         except Exception as e:
-            logger.error(f"❌ Direct LLM error: {e}", exc_info=True)
-            state["answer"] = f"I apologize, but I encountered an error: {str(e)}"
+            logger.error(f"❌ Error generating data summary: {e}", exc_info=True)
+            state["answer"] = "I apologize, but I encountered an error while generating a summary of your data. Please try again."
         
         return state
     
     def _retrieve_context(self, state: AgentState) -> AgentState:
-        """Retrieve relevant context from Pinecone - optimized for speed, user-specific."""
+        """Retrieve relevant context from Pinecone - optimized for speed, user-specific.
+        Groups documents by PDF source to prevent mixing different document types."""
         question = state["question"]
         user_id = state.get("user_id")
         logger.info(f"🔍 Retrieving context for user {user_id}: {question}")
         
         try:
             # Search Pinecone with user_id for per-user namespace isolation
-            # Reduced to 3 for faster retrieval
-            docs = pinecone_store.search(query=question, user_id=user_id, k=3)
+            # Increased to 10 to get more context, then we'll group by source
+            docs = pinecone_store.search(query=question, user_id=user_id, k=10)
+            
+            # Group documents by source (PDF name) to prevent mixing different document types
+            from collections import defaultdict
+            docs_by_source = defaultdict(list)
+            
+            for doc in docs:
+                source = doc.metadata.get('source', 'Unknown')
+                # Extract PDF name from source path
+                if '/' in source:
+                    pdf_name = source.split('/')[-1]  # Get filename
+                else:
+                    pdf_name = source
+                docs_by_source[pdf_name].append(doc)
+            
+            # Log what documents were found
+            logger.info(f"📚 Retrieved {len(docs)} chunks from {len(docs_by_source)} different PDFs:")
+            for pdf_name, pdf_docs in docs_by_source.items():
+                logger.info(f"   - {pdf_name}: {len(pdf_docs)} chunks")
+                # Log first chunk summary
+                if pdf_docs:
+                    first_chunk = pdf_docs[0].page_content[:150]
+                    logger.info(f"     Summary: {first_chunk}...")
+            
+            # Store grouped documents (we'll use this in generation)
             state["context"] = docs
-            logger.info(f"✅ Retrieved {len(docs)} documents from Pinecone for user {user_id}")
+            state["docs_by_source"] = dict(docs_by_source)  # Store grouped for reference
+            
+            logger.info(f"✅ Retrieved {len(docs)} documents from {len(docs_by_source)} PDFs for user {user_id}")
         except Exception as e:
             logger.error(f"❌ Error retrieving context: {e}")
             state["context"] = []
+            state["docs_by_source"] = {}
         
         return state
     
@@ -512,30 +760,52 @@ Your decision:"""
         return "generate"
     
     def _generate_answer(self, state: AgentState) -> AgentState:
-        """Generate answer using LLM with context - optimized for speed."""
+        """Generate answer using LLM with context - optimized for speed.
+        Groups documents by PDF source to prevent mixing different document types."""
         question = state["question"]
         context_docs = state.get("context", [])
+        docs_by_source = state.get("docs_by_source", {})
         web_docs = state.get("web_search_results") or []  # Handle None case
         messages = state.get("messages", [])
         
         # DO NOT use chat history - only use current retrieved context
         # This ensures the LLM only answers from current documents/web results, not previous conversations
         
-        # Build context - truncate for speed
-        if context_docs:
+        # Build context - group by PDF source to prevent mixing different document types
+        if context_docs and docs_by_source:
+            context_text = ""
+            logger.info("📚 Presenting documents grouped by PDF source:")
+            
+            for pdf_name, pdf_docs in docs_by_source.items():
+                logger.info(f"   📄 {pdf_name}: {len(pdf_docs)} chunks")
+                context_text += f"\n\n[=== Information from PDF: {pdf_name} ===]\n"
+                for i, doc in enumerate(pdf_docs[:5], 1):  # Limit to 5 chunks per PDF
+                    chunk_preview = doc.page_content[:600]  # Truncate for context window
+                    context_text += f"\n[Chunk {i} from {pdf_name}]:\n{chunk_preview}\n"
+                    logger.info(f"      Chunk {i}: {chunk_preview[:100]}...")
+        elif context_docs:
+            # Fallback if docs_by_source not available
             context_text = "\n\n".join([
                 f"[Document {i+1} from {doc.metadata.get('source', 'Unknown')}]: {doc.page_content[:800]}"
                 for i, doc in enumerate(context_docs)
             ])
         else:
             context_text = "[No documents found in your knowledge base]"
+            logger.info("📚 No documents found in knowledge base")
         
+        # Build web search results text with detailed logging
         web_text = ""
         if web_docs:
-            web_text = "\n\n[Web Search Results]:\n" + "\n\n".join([
-                f"[Source {i+1} - {doc.metadata.get('title', 'Unknown')} ({doc.metadata.get('source', 'web')})]: {doc.page_content[:600]}"
-                for i, doc in enumerate(web_docs)
-            ])
+            logger.info(f"🌐 Presenting {len(web_docs)} web search results:")
+            web_text = "\n\n[=== Web Search Results from Whitelisted URLs ===]\n"
+            for i, doc in enumerate(web_docs, 1):
+                url = doc.metadata.get("source") or doc.metadata.get("url", "Unknown")
+                title = doc.metadata.get("title", "No title")
+                content_preview = doc.page_content[:600]
+                web_text += f"\n[Result {i} - {title} ({url})]:\n{content_preview}\n"
+                logger.info(f"   🔗 {url}: {title} - {content_preview[:100]}...")
+        else:
+            logger.info("🌐 No web search results available")
         
         # Strict privacy-first prompt - ONLY use provided context, NO general knowledge
         has_docs = len(context_docs) > 0
@@ -745,11 +1015,12 @@ Provide a helpful, conversational answer based ONLY on the context above. Be fri
             "messages": messages,
             "question": question,
             "context": [],
+            "docs_by_source": {},  # Documents grouped by PDF source
             "web_search_results": None,
             "answer": None,
             "whitelisted_urls": whitelisted_urls or [],
             "user_id": user_id,
-            "use_direct_llm": False  # Will be set by check_direct node
+            "wants_data_summary": False  # Will be set by check_routing node
         }
         
         # Run the graph

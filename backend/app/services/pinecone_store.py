@@ -183,6 +183,49 @@ class PineconeStore:
         except Exception as e:
             logger.error(f"❌ Error deleting vectors for PDF ID {pdf_id}: {e}", exc_info=True)
             raise
+    
+    def get_all_documents(self, user_id: Optional[str] = None, limit: int = 1000) -> List[Document]:
+        """Get all documents from user's namespace for summarization.
+        Uses a generic query to retrieve diverse documents."""
+        self._initialize()
+        
+        namespace = f"user_{user_id}" if user_id else settings.pinecone_namespace
+        logger.info(f"📚 Getting all documents from namespace: {namespace}")
+        
+        try:
+            # Use a generic query to get diverse documents
+            # We'll query with common words to get a variety of documents
+            results = self._vector_store.similarity_search(
+                query="document information content data",
+                k=min(limit, 100),  # Pinecone typically limits to 100 per query
+                namespace=namespace
+            )
+            
+            # If we need more, we can do multiple queries with different terms
+            if limit > 100:
+                additional_queries = ["summary overview details", "text content information"]
+                for query_term in additional_queries:
+                    more_results = self._vector_store.similarity_search(
+                        query=query_term,
+                        k=100,
+                        namespace=namespace
+                    )
+                    # Add unique documents (by content hash)
+                    seen_content = {doc.page_content[:100] for doc in results}
+                    for doc in more_results:
+                        if doc.page_content[:100] not in seen_content:
+                            results.append(doc)
+                            seen_content.add(doc.page_content[:100])
+                            if len(results) >= limit:
+                                break
+                    if len(results) >= limit:
+                        break
+            
+            logger.info(f"📚 Retrieved {len(results)} documents from namespace: {namespace}")
+            return results[:limit]
+        except Exception as e:
+            logger.error(f"❌ Error getting all documents: {e}", exc_info=True)
+            return []
 
 
 # Global instance

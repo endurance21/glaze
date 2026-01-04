@@ -56,3 +56,4 @@ def clear_cache(pattern: Optional[str] = None):
     else:
         _cache.clear()
 
+
