@@ -268,3 +268,5 @@ async def check_ollama():
 4. If issues occur, consider switching to remote Ollama or cloud services
 
 
+
+

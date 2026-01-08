@@ -53,3 +53,5 @@ echo "Ollama PID: $OLLAMA_PID"
 wait $OLLAMA_PID
 
 
+
+

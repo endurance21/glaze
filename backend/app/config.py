@@ -25,10 +25,20 @@ class Settings(BaseSettings):
     # Google Analytics (optional - for frontend config)
     ga_measurement_id: Optional[str] = Field(default=None, env="GA_MEASUREMENT_ID")
     
+    # LLM Provider Selection
+    llm_provider: str = Field(default="ollama", env="LLM_PROVIDER")  # "ollama" or "azure"
+    
     # Embeddings (Ollama)
     ollama_base_url: str = "http://localhost:11434"
     ollama_embedding_model: str = Field(default="nomic-embed-text", env="OLLAMA_EMBEDDING_MODEL")
     ollama_model: str = Field(default="qwen2.5:0.5b", env="OLLAMA_MODEL")  # Ultra-lightweight and fast model (~0.3GB)
+    
+    # Azure OpenAI (when LLM_PROVIDER=azure)
+    azure_openai_api_key: Optional[str] = Field(default=None, env="AZURE_OPENAI_API_KEY")
+    azure_openai_endpoint: Optional[str] = Field(default=None, env="AZURE_OPENAI_ENDPOINT")
+    azure_openai_deployment_name: Optional[str] = Field(default=None, env="AZURE_OPENAI_DEPLOYMENT_NAME")
+    azure_openai_api_version: str = Field(default="2024-02-15-preview", env="AZURE_OPENAI_API_VERSION")
+    azure_openai_model_name: Optional[str] = Field(default=None, env="AZURE_OPENAI_MODEL_NAME")
     
     # Web Search (Tavily)
     tavily_api_key: Optional[str] = None

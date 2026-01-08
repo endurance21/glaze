@@ -15,6 +15,7 @@ pinecone[grpc]>=3.0.0
 
 # LLM
 ollama==0.1.4
+openai>=1.0.0  # For Azure OpenAI support
 
 # Web Search
 tavily-python>=0.7.17

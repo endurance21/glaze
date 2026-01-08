@@ -235,9 +235,9 @@ export function ResourcesModal({ isOpen, onClose, onResourceChange }: ResourcesM
           <div>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-lg font-semibold flex items-center gap-2">
-                <FileText className="h-5 w-5" />
-                PDFs ({pdfs.length})
-              </h3>
+              <FileText className="h-5 w-5" />
+              PDFs ({pdfs.length})
+            </h3>
               <Button
                 variant="outline"
                 size="sm"
@@ -373,9 +373,9 @@ export function ResourcesModal({ isOpen, onClose, onResourceChange }: ResourcesM
           <div>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-lg font-semibold flex items-center gap-2">
-                <Globe className="h-5 w-5" />
-                Web URLs ({webUrls.length})
-              </h3>
+              <Globe className="h-5 w-5" />
+              Web URLs ({webUrls.length})
+            </h3>
               <Button
                 variant="outline"
                 size="sm"

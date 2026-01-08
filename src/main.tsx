@@ -15,5 +15,5 @@ initializeApiConfig().then(async () => {
   if (!import.meta.env.VITE_GA_MEASUREMENT_ID) {
     await analytics.loadGAFromBackend();
   }
-  createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<App />);
 });

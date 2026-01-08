@@ -183,7 +183,7 @@ class PineconeStore:
         except Exception as e:
             logger.error(f"❌ Error deleting vectors for PDF ID {pdf_id}: {e}", exc_info=True)
             raise
-    
+
     def get_all_documents(self, user_id: Optional[str] = None, limit: int = 1000) -> List[Document]:
         """Get all documents from user's namespace for summarization.
         Uses a generic query to retrieve diverse documents."""

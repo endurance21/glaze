@@ -39,3 +39,5 @@ Creates 3 simple tables:
 No RLS policies needed for this simple setup!
 
 
+
+

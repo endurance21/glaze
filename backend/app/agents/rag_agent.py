@@ -3,7 +3,6 @@ from typing import TypedDict, Annotated, List, Optional, AsyncGenerator
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from langchain_core.documents import Document
-from langchain_ollama import ChatOllama
 from langgraph.graph import StateGraph, END
 from langgraph.graph.message import add_messages
 from langchain_tavily import TavilySearch
@@ -12,6 +11,7 @@ import requests
 from app.config import settings
 from app.core.logger import setup_logger
 from app.services.pinecone_store import pinecone_store
+from app.services.llm_provider import LLMProvider
 from app.db.user_service import UserService
 
 logger = setup_logger(__name__)
@@ -42,12 +42,19 @@ class RAGAgent:
     """LangGraph RAG agent optimized for speed - keeps graph for future extensibility."""
     
     def __init__(self):
-        self.llm = ChatOllama(
-            model=getattr(settings, 'ollama_model', 'llama3.1'),
-            base_url=settings.ollama_base_url,
+        # Use LLMProvider to support both Ollama and Azure OpenAI
+        # For Ollama, pass num_predict and num_ctx as model_kwargs
+        model_kwargs = {}
+        if LLMProvider.is_ollama():
+            model_kwargs = {
+                "num_predict": 512,  # Limit response length for speed
+                "num_ctx": 2048  # Smaller context window for faster processing
+            }
+        
+        self.llm = LLMProvider.create_llm(
             temperature=0.1,  # Very low temperature for RAG to prevent hallucination and training data usage
-            num_predict=512,  # Limit response length for speed
-            num_ctx=2048  # Smaller context window for faster processing
+            max_tokens=512,  # Limit response length for speed
+            model_kwargs=model_kwargs
         )
         
         # Initialize web search if API key is available
@@ -175,7 +182,7 @@ class RAGAgent:
                     user_id=user_id,
                     k=10  # Get top 10 most relevant chunks per PDF
                 )
-                
+        
                 # Filter out documents from deleted PDFs
                 if user_id and pdf_docs:
                     pdf_ids = [doc.metadata.get('pdf_id') for doc in pdf_docs if doc.metadata.get('pdf_id')]
@@ -329,7 +336,7 @@ Your response:"""
             if is_summary_request:
                 docs = pinecone_store.get_all_documents(user_id=user_id, limit=50)
             else:
-                # Search Pinecone with user_id for per-user namespace isolation
+            # Search Pinecone with user_id for per-user namespace isolation
                 docs = pinecone_store.search(query=question, user_id=user_id, k=10)
             
             # Filter out documents from deleted PDFs first
@@ -470,37 +477,37 @@ Your response:"""
                             except (ValueError, TypeError):
                                 result_score = 1.0
                         elif isinstance(result, Document):
-                            result_url = result.metadata.get("url", result.metadata.get("source", ""))
-                            result_content = result.page_content
-                            result_title = result.metadata.get("title", "")
+                                    result_url = result.metadata.get("url", result.metadata.get("source", ""))
+                                    result_content = result.page_content
+                                    result_title = result.metadata.get("title", "")
                             result_score = result.metadata.get("score", 1.0)
                             try:
                                 result_score = float(result_score)
                             except (ValueError, TypeError):
                                 result_score = 1.0
-                        else:
-                            continue
+                                        else:
+                                            continue
                         
                         if not result_url or not result_content:
-                            continue
+                                        continue
                         
                         # Filter by score threshold (0.53)
                         if result_score < 0.53:
                             logger.info(f"⚠️ Skipped result from {result_url} (score {result_score:.2f} < 0.53)")
-                            continue
-                        
+                                    continue
+                                
                         # Verify the result is from the whitelisted domain
                         result_domain = result_url.lower().replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
                         if url_domain.lower() in result_domain or result_domain in url_domain.lower():
-                            web_docs.append(Document(
-                                page_content=result_content[:1000],
-                                metadata={
-                                    "source": result_url,
-                                    "title": result_title,
+                                    web_docs.append(Document(
+                                        page_content=result_content[:1000],
+                                        metadata={
+                                            "source": result_url,
+                                            "title": result_title,
                                     "url": result_url,
                                     "score": result_score
-                                }
-                            ))
+                                        }
+                                    ))
                             logger.info(f"✅ Added result from {result_url} (score: {result_score:.2f})")
                         else:
                             logger.debug(f"⚠️ Skipped result from {result_url} (not matching domain {url_domain})")
@@ -668,7 +675,7 @@ Your decision:"""
         
         # We have context, proceed to generate
         logger.info(f"✅ Context available: {len(context_docs)} documents, {len(web_docs)} web results")
-        return "generate"
+                return "generate"
     
     def _check_answer_sufficiency(self, state: AgentState) -> AgentState:
         """Check if the generated answer is sufficient to answer the user's question."""

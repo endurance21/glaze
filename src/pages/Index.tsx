@@ -146,12 +146,12 @@ const Index = () => {
           {messages.length > 0 && (
             <>
               <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                <MessageList
-                  messages={messages}
-                  isStreaming={isStreaming}
-                  onSelectMessage={handleSelectMessage}
-                  selectedMessageId={selectedMessageId || undefined}
-                />
+              <MessageList
+                messages={messages}
+                isStreaming={isStreaming}
+                onSelectMessage={handleSelectMessage}
+                selectedMessageId={selectedMessageId || undefined}
+              />
               </div>
               <div className="flex-shrink-0 p-4 border-t border-border bg-background">
                 <div className="max-w-3xl mx-auto space-y-3">
@@ -217,7 +217,7 @@ const Index = () => {
                     });
                   });
                 }
-              }}
+              }} 
             />
     </div>
   );
