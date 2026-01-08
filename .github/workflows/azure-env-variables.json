@@ -1,0 +1,15 @@
+{
+  "ENVIRONMENT": "production",
+  "LLM_PROVIDER": "azure",
+  "AZURE_OPENAI_API_KEY": "your_azure_openai_key",
+  "AZURE_OPENAI_ENDPOINT": "https://your-resource.openai.azure.com/",
+  "AZURE_OPENAI_DEPLOYMENT_NAME": "your-deployment-name",
+  "AZURE_OPENAI_API_VERSION": "2024-02-15-preview",
+  "PINECONE_API_KEY": "your_pinecone_api_key",
+  "PINECONE_INDEX_NAME": "your_index_name",
+  "SUPABASE_URL": "https://your-project.supabase.co",
+  "SUPABASE_KEY": "your_supabase_key",
+  "SUPABASE_SERVICE_ROLE_KEY": "your_service_role_key",
+  "TAVILY_API_KEY": "your_tavily_key"
+}
+
