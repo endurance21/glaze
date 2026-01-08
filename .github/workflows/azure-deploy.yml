@@ -52,6 +52,9 @@ jobs:
           path: |
             backend/
             dist/
+            backend/pyproject.toml
+            backend/uv.lock
+            backend/startup.sh
             !backend/antenv/
             !backend/__pycache__/
             !backend/**/__pycache__/
@@ -67,10 +70,10 @@ jobs:
             !*.json
             !*.config.*
 
-      # 🚫 Opting Out of Oryx Build
-      # If you prefer to disable the Oryx build process during deployment, follow these steps:
-      # 1. Remove the SCM_DO_BUILD_DURING_DEPLOYMENT app setting from your Azure App Service Environment variables.
-      # 2. Refer to sample workflows for alternative deployment strategies: https://github.com/Azure/actions-workflow-samples/tree/master/AppService
+      # 🚫 Opting Out of Oryx Build (Using uv instead)
+      # We're using uv for dependency management (like local), so we can disable Oryx build
+      # To disable Oryx: Remove SCM_DO_BUILD_DURING_DEPLOYMENT app setting in Azure Portal
+      # Or set it to false: Configuration > Application settings > SCM_DO_BUILD_DURING_DEPLOYMENT = false
       
 
   deploy:

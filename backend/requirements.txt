@@ -8,7 +8,13 @@ starlette==0.27.0
 langchain>=0.1.0
 langchain-community>=0.0.10
 langchain-core>=0.1.0
+langchain-text-splitters>=0.3.0  # For text splitting
 langgraph>=0.0.20
+langchain-ollama>=0.1.0  # For Ollama embeddings and LLM
+langchain-openai>=1.0.0  # For Azure OpenAI support
+langchain-huggingface>=0.0.3  # For HuggingFace embeddings
+langchain-tavily>=0.2.15  # For Tavily web search
+sentence-transformers>=2.2.0  # Required by langchain-huggingface
 
 # Vector Store
 pinecone[grpc]>=3.0.0
