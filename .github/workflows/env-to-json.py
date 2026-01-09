@@ -61,3 +61,4 @@ if __name__ == "__main__":
     print(f"\n✅ JSON saved to: {output_file}")
     print(f"📊 Total variables: {len(env_vars)}")
 
+

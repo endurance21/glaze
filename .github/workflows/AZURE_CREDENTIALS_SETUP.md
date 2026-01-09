@@ -67,3 +67,4 @@ If publish profile doesn't work, you can use Azure Service Principal:
 - Check Azure Portal → Your Web App → Deployment Center for any error messages
 - Verify your Azure Web App name is correct in the workflow (`app-name: 'glaze'`)
 
+

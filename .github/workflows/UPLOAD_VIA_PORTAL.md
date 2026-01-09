@@ -195,3 +195,4 @@ Value: 2024-02-15-preview
 - Verify all required variables are set (especially `PINECONE_API_KEY`)
 - Make sure `ENVIRONMENT=production` is set
 
+

@@ -141,3 +141,4 @@ Done! App restarts automatically
 - Make sure `PINECONE_API_KEY` and `ENVIRONMENT=production` are set
 - Verify startup command is set: `bash startup.sh` (Configuration → General settings)
 
+

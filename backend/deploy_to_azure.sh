@@ -80,3 +80,4 @@ echo -e "   - SUPABASE_URL (if using Supabase)"
 echo -e "   - SUPABASE_KEY (if using Supabase)"
 echo -e "   - TAVILY_API_KEY (if using web search)"
 
+

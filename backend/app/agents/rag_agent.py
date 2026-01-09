@@ -201,7 +201,7 @@ class RAGAgent:
                 if filtered_docs:
                     docs_by_source[pdf_name] = filtered_docs
                     logger.info(f"   ✅ Found {len(filtered_docs)} relevant chunks")
-                else:
+        else:
                     # Fallback: if no results, try a more generic query
                     generic_docs = pinecone_store.search(
                         query=pdf_name,
@@ -403,7 +403,7 @@ Your response:"""
         except Exception as e:
             logger.error(f"❌ Error retrieving context: {e}")
             if "context" not in state or not state.get("context"):
-                state["context"] = []
+            state["context"] = []
             if "docs_by_source" not in state:
                 state["docs_by_source"] = {}
         
