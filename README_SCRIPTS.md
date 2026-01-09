@@ -1,6 +1,6 @@
 # Start/Stop Scripts
 
-Scripts to easily start and stop the Gobo application (backend + frontend).
+Scripts to easily start and stop the Glaze application (backend + frontend).
 
 ## Usage
 

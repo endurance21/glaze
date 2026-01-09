@@ -1,4 +1,4 @@
-# Gobo AI Backend
+# Glaze AI Backend
 
 Clean, production-ready backend for AI-powered RAG (Retrieval-Augmented Generation) with Pinecone vector store.
 

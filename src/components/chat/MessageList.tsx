@@ -42,7 +42,7 @@ export function MessageList({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto scrollbar-thin p-6 min-h-0">
+    <div className="p-6">
       <div className="max-w-3xl mx-auto space-y-6">
         {messages.map((message, index) => (
           <MessageBubble

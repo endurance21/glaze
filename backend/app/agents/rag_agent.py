@@ -52,8 +52,8 @@ class RAGAgent:
             }
         
         self.llm = LLMProvider.create_llm(
-            temperature=0.1,  # Very low temperature for RAG to prevent hallucination and training data usage
-            max_tokens=512,  # Limit response length for speed
+            temperature=0.1,  # Very low temperature for RAG to prevent hallucination and training data usage (not used for gpt-5-nano)
+            max_tokens=16384,  # Increased to match Azure OpenAI API max_completion_tokens (was 512)
             model_kwargs=model_kwargs
         )
         
@@ -201,7 +201,7 @@ class RAGAgent:
                 if filtered_docs:
                     docs_by_source[pdf_name] = filtered_docs
                     logger.info(f"   ✅ Found {len(filtered_docs)} relevant chunks")
-        else:
+                else:
                     # Fallback: if no results, try a more generic query
                     generic_docs = pinecone_store.search(
                         query=pdf_name,
@@ -215,6 +215,7 @@ class RAGAgent:
                             existing_pdf_ids = user_service.get_existing_pdf_ids(user_id, pdf_ids)
                             generic_docs = [doc for doc in generic_docs if not doc.metadata.get('pdf_id') or doc.metadata.get('pdf_id') in existing_pdf_ids]
                     # Filter again
+                    filtered_docs = []
                     for doc in generic_docs:
                         doc_source = doc.metadata.get('source', 'Unknown')
                         doc_pdf_name = doc_source.split('/')[-1] if '/' in doc_source else doc_source
@@ -336,7 +337,7 @@ Your response:"""
             if is_summary_request:
                 docs = pinecone_store.get_all_documents(user_id=user_id, limit=50)
             else:
-            # Search Pinecone with user_id for per-user namespace isolation
+                # Search Pinecone with user_id for per-user namespace isolation
                 docs = pinecone_store.search(query=question, user_id=user_id, k=10)
             
             # Filter out documents from deleted PDFs first
@@ -403,7 +404,7 @@ Your response:"""
         except Exception as e:
             logger.error(f"❌ Error retrieving context: {e}")
             if "context" not in state or not state.get("context"):
-            state["context"] = []
+                state["context"] = []
             if "docs_by_source" not in state:
                 state["docs_by_source"] = {}
         
@@ -432,8 +433,11 @@ Your response:"""
             
             # Search each whitelisted URL/domain directly with targeted queries
             for url in whitelisted_urls:
+                # Normalize whitelisted URL for comparison (remove protocol, www, trailing slash)
+                normalized_whitelist_url = url.lower().replace("https://", "").replace("http://", "").replace("www.", "").rstrip("/")
+                
                 # Extract domain from URL for targeted search
-                url_domain = url.replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
+                url_domain = normalized_whitelist_url.split("/")[0]
                 
                 # Create targeted search query that includes the domain
                 targeted_query = f"{question} site:{url_domain}"
@@ -477,40 +481,72 @@ Your response:"""
                             except (ValueError, TypeError):
                                 result_score = 1.0
                         elif isinstance(result, Document):
-                                    result_url = result.metadata.get("url", result.metadata.get("source", ""))
-                                    result_content = result.page_content
-                                    result_title = result.metadata.get("title", "")
+                            result_url = result.metadata.get("url", result.metadata.get("source", ""))
+                            result_content = result.page_content
+                            result_title = result.metadata.get("title", "")
                             result_score = result.metadata.get("score", 1.0)
                             try:
                                 result_score = float(result_score)
                             except (ValueError, TypeError):
                                 result_score = 1.0
-                                        else:
-                                            continue
+                        else:
+                            continue
                         
                         if not result_url or not result_content:
-                                        continue
+                            continue
                         
                         # Filter by score threshold (0.53)
                         if result_score < 0.53:
                             logger.info(f"⚠️ Skipped result from {result_url} (score {result_score:.2f} < 0.53)")
-                                    continue
-                                
-                        # Verify the result is from the whitelisted domain
-                        result_domain = result_url.lower().replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
-                        if url_domain.lower() in result_domain or result_domain in url_domain.lower():
-                                    web_docs.append(Document(
-                                        page_content=result_content[:1000],
-                                        metadata={
-                                            "source": result_url,
-                                            "title": result_title,
+                            continue
+                        
+                        # Normalize result URL for comparison (remove protocol, www, trailing slash)
+                        normalized_result_url = result_url.lower().replace("https://", "").replace("http://", "").replace("www.", "").rstrip("/")
+                        
+                        # Verify the result URL matches the exact whitelisted URL
+                        # Check if the normalized result URL starts with the normalized whitelist URL
+                        # This handles cases like:
+                        # - Whitelist: linkedin.com/in/divyanshu-raj-899514186/
+                        # - Result: in.linkedin.com/in/divyanshu-raj-899514186 (should match)
+                        # - Result: in.linkedin.com/in/akash-kumar-297a041bb (should NOT match)
+                        
+                        # Extract the path from whitelisted URL (everything after domain)
+                        whitelist_path = "/".join(normalized_whitelist_url.split("/")[1:]) if "/" in normalized_whitelist_url else ""
+                        
+                        # Extract domain and path from result URL
+                        result_parts = normalized_result_url.split("/", 1)
+                        result_domain = result_parts[0]
+                        result_path = result_parts[1] if len(result_parts) > 1 else ""
+                        
+                        # Check if domains match (handling subdomain variations like in.linkedin.com vs linkedin.com)
+                        domain_match = (
+                            url_domain.lower() in result_domain or 
+                            result_domain in url_domain.lower() or
+                            result_domain.replace("in.", "").replace("www.", "") == url_domain.lower().replace("in.", "").replace("www.", "")
+                        )
+                        
+                        # Check if path matches the whitelisted URL path
+                        path_match = False
+                        if whitelist_path:
+                            # Result path should start with whitelist path
+                            path_match = result_path.startswith(whitelist_path)
+                        else:
+                            # If whitelist URL has no path (just domain), accept any path from that domain
+                            path_match = True
+                        
+                        if domain_match and path_match:
+                            web_docs.append(Document(
+                                page_content=result_content[:1000],
+                                metadata={
+                                    "source": result_url,
+                                    "title": result_title,
                                     "url": result_url,
                                     "score": result_score
-                                        }
-                                    ))
-                            logger.info(f"✅ Added result from {result_url} (score: {result_score:.2f})")
+                                }
+                            ))
+                            logger.info(f"✅ Added result from {result_url} (score: {result_score:.2f}) - matches whitelisted URL: {url}")
                         else:
-                            logger.debug(f"⚠️ Skipped result from {result_url} (not matching domain {url_domain})")
+                            logger.info(f"⚠️ Skipped result from {result_url} (does not match exact whitelisted URL: {url})")
                             
                 except Exception as e:
                     logger.error(f"❌ Error searching {url}: {e}", exc_info=True)
@@ -675,7 +711,7 @@ Your decision:"""
         
         # We have context, proceed to generate
         logger.info(f"✅ Context available: {len(context_docs)} documents, {len(web_docs)} web results")
-                return "generate"
+        return "generate"
     
     def _check_answer_sufficiency(self, state: AgentState) -> AgentState:
         """Check if the generated answer is sufficient to answer the user's question."""
@@ -702,13 +738,20 @@ Your decision:"""
             logger.info("📊 Summary request - skipping self-check")
             return "sufficient"
         
-        # If no answer yet, we need to generate one first
+        # If no answer yet or answer is empty/error message, we need to generate one first
         # But check iteration limit first
-        if not answer:
-            if iteration_count >= 3:
-                logger.warning(f"🛑 Max iterations (3) reached, cannot regenerate")
+        if not answer or (isinstance(answer, str) and len(answer.strip()) == 0):
+            if iteration_count >= 2:  # Reduced from 3 to prevent too many retries
+                logger.warning(f"🛑 Max iterations (2) reached, cannot regenerate - answer is empty")
                 return "sufficient"
             return "regenerate"
+        
+        # If answer is an error message, don't keep retrying
+        error_phrases = ["i apologize", "i couldn't", "error", "trouble connecting"]
+        if any(phrase in answer.lower() for phrase in error_phrases):
+            if iteration_count >= 1:
+                logger.warning(f"🛑 Answer appears to be an error message - stopping retries")
+                return "sufficient"
         
         # Check if we've already tried retrieving more and got the same answer
         if previous_answer and answer == previous_answer:
@@ -1100,7 +1143,7 @@ Your role:
 - Provide COMPREHENSIVE, DETAILED answers using ALL relevant information EXPLICITLY PRESENT in the provided context
 - Extract and present information that is DIRECTLY STATED - do not infer or connect dots
 - Be conversational and helpful, but strictly limited to EXPLICITLY STATED information
-- Always cite your sources (document names or web URLs)
+- When citing sources, say "from the given documents" for uploaded documents, or mention the web URL for web search results
 - If asked about something not EXPLICITLY in the context, say "I don't have enough evidence to comment on this based on the provided context"
 
 Guidelines:
@@ -1134,7 +1177,7 @@ Your role:
 - Provide COMPREHENSIVE, DETAILED answers using ALL relevant information EXPLICITLY PRESENT in the provided documents
 - Extract and present information that is DIRECTLY STATED - do not infer or connect dots
 - Be conversational and helpful, but strictly limited to EXPLICITLY STATED information
-- Always cite your sources (document names)
+- When citing sources, say "from the given documents" instead of listing specific document names
 - If asked about something not EXPLICITLY in the documents, say "I don't have enough evidence to comment on this based on the provided documents"
 
 Guidelines:
@@ -1163,7 +1206,7 @@ Your role:
 - Provide COMPREHENSIVE, DETAILED answers using ALL relevant information EXPLICITLY PRESENT in the provided web search results
 - Extract and present information that is DIRECTLY STATED - do not infer or connect dots
 - Be conversational and helpful, but strictly limited to EXPLICITLY STATED information
-- Always cite your sources (URLs or titles)
+- When citing sources, mention the web URL or title for web search results
 - If asked about something not EXPLICITLY in the web results, say "I don't have enough evidence to comment on this based on the provided web search results"
 
 Guidelines:
@@ -1214,7 +1257,7 @@ CRITICAL:
 - Do NOT use phrases like "it appears", "suggests", "implies", "indicates"
 - If the information needed to answer the question is not EXPLICITLY stated in the context, say "I don't have enough evidence to comment on this" or "This information is not available in the provided context"
 - Provide a comprehensive, detailed answer that explains what the context EXPLICITLY SAYS
-- When citing sources, naturally mention if information comes from uploaded documents or web search results
+- When citing sources, say "from the given documents" for uploaded documents (do not list specific PDF names), or mention the web URL for web search results
 - Do not include meta-commentary about sections or processing
 - Just answer the question directly and thoroughly using ONLY EXPLICITLY STATED information from the provided context.""")
         ])
@@ -1225,20 +1268,27 @@ CRITICAL:
             messages = prompt.format_messages()
             logger.info(f"🔍 Formatted {len(messages)} messages for LLM")
             
-            # Test Ollama connection before invoking
-            try:
-                test_response = requests.get(f"{settings.ollama_base_url}/api/tags", timeout=2)
-                if test_response.status_code != 200:
-                    logger.warning(f"⚠️ Ollama health check failed: {test_response.status_code}")
-            except Exception as health_check_error:
-                logger.error(f"❌ Ollama connection test failed: {health_check_error}")
-                logger.error(f"   Make sure Ollama is running at {settings.ollama_base_url}")
-                state["answer"] = f"I apologize, but I'm having trouble connecting to the AI model. Please check that Ollama is running at {settings.ollama_base_url}. Error: {str(health_check_error)}"
-                return state
-            
-            logger.info(f"🤖 Invoking LLM with model: {settings.ollama_model}")
+            # Test Ollama connection only if using Ollama
+            if LLMProvider.is_ollama():
+                try:
+                    test_response = requests.get(f"{settings.ollama_base_url}/api/tags", timeout=2)
+                    if test_response.status_code != 200:
+                        logger.warning(f"⚠️ Ollama health check failed: {test_response.status_code}")
+                except Exception as health_check_error:
+                    logger.error(f"❌ Ollama connection test failed: {health_check_error}")
+                    logger.error(f"   Make sure Ollama is running at {settings.ollama_base_url}")
+                    state["answer"] = f"I apologize, but I'm having trouble connecting to the AI model. Please check that Ollama is running at {settings.ollama_base_url}. Error: {str(health_check_error)}"
+                    return state
+                logger.info(f"🤖 Invoking LLM with model: {settings.ollama_model}")
+            else:
+                logger.info(f"🤖 Invoking LLM with provider: {LLMProvider.get_provider_name()}")
             response = self.llm.invoke(messages)
-            answer = response.content
+            answer = response.content if hasattr(response, 'content') else str(response)
+            
+            # Handle empty or None answers
+            if not answer or (isinstance(answer, str) and len(answer.strip()) == 0):
+                logger.warning("⚠️ LLM returned empty answer - this may indicate an error")
+                answer = "I apologize, but I couldn't generate a response. Please try again or rephrase your question."
             
             # Log context summary for debugging privacy violations
             context_all = f"{context_text} {web_text}".lower()
@@ -1254,12 +1304,22 @@ CRITICAL:
         except Exception as e:
             logger.error(f"❌ Error generating answer: {e}", exc_info=True)
             error_msg = str(e)
-            if "connection" in error_msg.lower() or "refused" in error_msg.lower():
-                state["answer"] = f"I apologize, but I'm having trouble connecting to the AI model. Please check that Ollama is running at {settings.ollama_base_url}. Error: {error_msg}"
-            elif "model" in error_msg.lower() and "not found" in error_msg.lower():
-                state["answer"] = f"I apologize, but the AI model '{settings.ollama_model}' is not available. Please make sure it's downloaded. Error: {error_msg}"
+            if LLMProvider.is_ollama():
+                if "connection" in error_msg.lower() or "refused" in error_msg.lower():
+                    state["answer"] = f"I apologize, but I'm having trouble connecting to the AI model. Please check that Ollama is running at {settings.ollama_base_url}. Error: {error_msg}"
+                elif "model" in error_msg.lower() and "not found" in error_msg.lower():
+                    state["answer"] = f"I apologize, but the AI model '{settings.ollama_model}' is not available. Please make sure it's downloaded. Error: {error_msg}"
+                else:
+                    state["answer"] = f"I apologize, but I encountered an error generating a response: {error_msg}"
             else:
-                state["answer"] = f"I apologize, but I encountered an error generating a response: {error_msg}"
+                # Azure OpenAI error handling
+                if "connection" in error_msg.lower() or "refused" in error_msg.lower():
+                    state["answer"] = f"I apologize, but I'm having trouble connecting to Azure OpenAI. Please check your configuration. Error: {error_msg}"
+                elif "temperature" in error_msg.lower() or "unsupported" in error_msg.lower():
+                    logger.warning(f"⚠️ Model parameter error: {error_msg}")
+                    state["answer"] = f"I apologize, but there was an issue with the model configuration. Error: {error_msg}"
+                else:
+                    state["answer"] = f"I apologize, but I encountered an error generating a response: {error_msg}"
         
         return state
     
@@ -1296,10 +1356,11 @@ CRITICAL:
         }
         
         # Run the graph with recursion limit to prevent infinite loops
-        # Set to 15 to allow full flow: retrieve → web_search → check_context → generate → should_retrieve_more → retrieve_more → web_search → generate (max 3 iterations)
+        # Set to 20 to allow full flow: retrieve → web_search → check_context → generate → should_retrieve_more → retrieve_more → web_search → generate (max 3 iterations)
         # Our custom iteration_count limits the self-checking loop to 3, but graph needs more steps for the full flow
+        # Increased from 15 to 20 to handle edge cases, but with better stop conditions
         try:
-            config = {"recursion_limit": 15}
+            config = {"recursion_limit": 20}
             final_state = await self.graph.ainvoke(initial_state, config=config)
             return {
                 "answer": final_state.get("answer", "I couldn't generate an answer."),

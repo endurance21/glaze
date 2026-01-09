@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     """Application settings."""
     
     # App
-    app_name: str = "Gobo AI Backend"
+    app_name: str = "Glaze AI Backend"
     app_version: str = "0.1.0"
     port: int = Field(default=5001, env="PORT")  # Render sets PORT automatically
     host: str = "0.0.0.0"

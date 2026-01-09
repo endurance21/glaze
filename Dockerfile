@@ -1,139 +1,101 @@
-# Multi-stage Dockerfile for Personal AI Assistant
+# Multi-stage Dockerfile for Azure Container Apps
 # Stage 1: Build frontend
 FROM node:20-alpine AS frontend-builder
 
 WORKDIR /app
 
 # Copy package files
-COPY package.json ./
-COPY package-lock.json* ./
-COPY vite.config.ts ./
-COPY tsconfig*.json ./
-COPY tailwind.config.ts ./
-COPY postcss.config.js ./
-COPY components.json ./
+COPY package.json package-lock.json* ./
+COPY vite.config.ts tsconfig*.json tailwind.config.ts postcss.config.js components.json ./
 
-# Install dependencies (use npm ci if lock file exists, otherwise npm install)
-RUN if [ -f package-lock.json ]; then \
-        npm ci --prefer-offline --no-audit; \
-    else \
-        npm install --prefer-offline --no-audit; \
-    fi
+# Install dependencies
+RUN npm ci --prefer-offline --no-audit
 
 # Copy frontend source
 COPY src ./src
 COPY index.html ./
 COPY public ./public
 
-# Build frontend
+# Build frontend (no API base URL needed - uses relative paths)
 RUN npm run build
 
-# Clean up node_modules and npm cache to reduce size
-RUN rm -rf node_modules \
-    && npm cache clean --force \
-    && rm -rf /root/.npm /tmp/*
+# Clean up
+RUN rm -rf node_modules && npm cache clean --force
 
-# Stage 2: Python backend with Ollama
+# Stage 2: Python backend
 FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install system dependencies (minimal set)
+# Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
-    procps \
-    && rm -rf /var/lib/apt/lists/* \
-    && apt-get clean
+    && rm -rf /var/lib/apt/lists/*
 
-# Install uv (minimal installation)
+# Install uv (fast Python package manager)
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:$PATH"
 
-# Verify uv and clean up installer cache
-RUN uv --version && rm -rf /tmp/* /var/tmp/*
-
-# Install Ollama at runtime (commented out to save image size)
-# Ollama will be installed by start_with_ollama.sh script at container startup
-# RUN curl -fsSL https://ollama.com/install.sh | sh
-
-# Pre-download Ollama models (commented out to save image size)
-# Models will be downloaded at runtime by start_with_ollama.sh script
-# This reduces image size significantly - models can be several GB
-# ARG OLLAMA_MODEL=qwen2.5:0.5b
-# RUN ollama serve & \
-#     sleep 15 && \
-#     (ollama pull nomic-embed-text || echo "Failed to pull nomic-embed-text") && \
-#     (ollama pull ${OLLAMA_MODEL} || echo "Failed to pull ${OLLAMA_MODEL}") && \
-#     pkill ollama || true && \
-#     echo "✅ Models downloaded (or will download on first use)"
-
-# Copy backend files
-COPY backend/pyproject.toml backend/
-COPY backend/uv.lock* backend/
-COPY backend/app ./backend/app
-COPY backend/main.py ./backend/
-COPY backend/scripts ./backend/scripts
-COPY backend/README.md backend/
-
-# Copy only necessary backend directories
-COPY backend/agents ./backend/agents
-COPY backend/services ./backend/services
-COPY backend/core ./backend/core
+# Copy backend files (pyproject.toml, uv.lock, and README.md together)
+COPY backend/pyproject.toml backend/uv.lock* backend/README.md ./
+COPY backend/app ./app
 
 # Copy frontend build from previous stage
-COPY --from=frontend-builder /app/dist ./dist
+# main.py expects: Path(__file__).parent.parent.parent / "dist"
+# __file__ = /app/app/main.py, so parent.parent.parent = / (root)
+# So we need dist at /dist, not /app/dist
+COPY --from=frontend-builder /app/dist /dist
 
-# Create resources directory
-RUN mkdir -p resources
+# Create resources directory for PDFs
+# main.py expects: Path(__file__).parent.parent.parent / "resources"
+# __file__ = /app/app/main.py, so parent.parent.parent = / (root)
+# So resources should be at /resources
+RUN mkdir -p /resources
 
-# Set working directory to backend
-WORKDIR /app/backend
+# Install Python dependencies using uv
+# Remove lock file if it exists to force fresh install from pyproject.toml
+# This ensures all packages (including langchain-openai) are installed
+RUN if [ -f "uv.lock" ]; then \
+        echo "⚠️  uv.lock found - removing to ensure fresh install from pyproject.toml"; \
+        rm uv.lock; \
+    fi && \
+    uv sync --no-dev
 
-# Create virtual environment and install dependencies with uv
-# Use uv's default .venv (recommended approach)
-# Use --no-dev to skip dev dependencies and reduce size
-RUN uv sync --frozen --no-dev || uv sync --no-dev
+# Debug: List installed langchain packages
+RUN .venv/bin/pip list | grep -i langchain || echo "No langchain packages found"
 
-# Verify uvicorn is installed
-RUN .venv/bin/python -c "import uvicorn; print('✅ uvicorn installed')" || (echo "❌ uvicorn not found after uv sync" && exit 1)
+# Verify critical packages - install missing ones if needed
+RUN .venv/bin/python -c "import langchain_ollama; import langchain_openai; import fastapi; print('✅ All packages installed')" || \
+    (echo "❌ Package verification failed - installing missing packages..." && \
+     .venv/bin/pip install --no-cache-dir langchain-openai>=1.0.0 && \
+     .venv/bin/python -c "import langchain_ollama; import langchain_openai; import fastapi; print('✅ All packages installed after fix')" || \
+     (echo "❌ Still missing packages. Installed langchain packages:" && \
+      .venv/bin/pip list | grep -i langchain && \
+      exit 1))
 
-# Aggressively clean up to reduce image size
-RUN find /app -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true \
-    && find /app -type f -name "*.pyc" -delete 2>/dev/null || true \
-    && find /app -type f -name "*.pyo" -delete 2>/dev/null || true \
-    && find /app -type d -name "*.egg-info" -exec rm -rf {} + 2>/dev/null || true \
-    && find /app -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true \
-    && find /app -type d -name "htmlcov" -exec rm -rf {} + 2>/dev/null || true \
-    && rm -rf /root/.cache/uv /root/.cache/pip /root/.cache/hatchling /tmp/* /var/tmp/* 2>/dev/null || true \
-    && rm -rf /app/backend/.venv/lib/python*/site-packages/*/tests 2>/dev/null || true \
-    && rm -rf /app/backend/.venv/lib/python*/site-packages/*/test 2>/dev/null || true \
-    && find /app/backend/.venv -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true \
-    && find /app/backend/.venv -type f -name "*.pyc" -delete 2>/dev/null || true
+# Clean up Python cache
+RUN find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true && \
+    find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-# Set default environment variables (can be overridden at runtime)
+# Set environment variables (can be overridden in Azure Container Apps)
 ENV ENVIRONMENT=production
-ENV OLLAMA_BASE_URL=http://localhost:11434
-ENV OLLAMA_MODEL=qwen2.5:0.5b
-ENV OLLAMA_EMBEDDING_MODEL=nomic-embed-text
-ENV PORT=5001
-ENV PYTHONPATH=/app/backend
-ENV PATH="/app/backend/.venv/bin:$PATH"
+ENV PORT=8000
+ENV PYTHONPATH=/app
+ENV PYTHONUNBUFFERED=1
 
-# Expose ports
-EXPOSE 5001
+# Add uv's virtual environment to PATH
+ENV PATH="/app/.venv/bin:$PATH"
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:5001/health || exit 1
+# Expose port (Azure Container Apps will set PORT automatically)
+EXPOSE 8000
 
-# Start script (handles Ollama setup and FastAPI startup)
-COPY backend/scripts/start_with_ollama.sh /app/backend/scripts/
-RUN chmod +x /app/backend/scripts/start_with_ollama.sh
+# Health check (use default port 8000, Azure will override PORT env var)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
 
-# Default command - starts Ollama and FastAPI
-# Environment variables should be provided at runtime via:
-# - docker run -e VAR=value
-# - docker-compose environment section
-# - Platform environment variables (Render, etc.)
-CMD ["/app/backend/scripts/start_with_ollama.sh"]
-
+# Start the application
+# Azure Container Apps will set PORT automatically via environment variable
+# The app reads PORT from environment (config.py uses Field(default=8000, env="PORT"))
+# Use uv run to ensure we're using the correct Python environment
+# JSON format recommended by Docker (use sh -c for variable expansion)
+CMD ["sh", "-c", "uv run python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

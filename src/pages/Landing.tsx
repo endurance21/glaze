@@ -33,7 +33,7 @@ const Landing = () => {
         <div className="mb-8">
           <h1 className="text-8xl md:text-9xl font-bold tracking-tight">
             <span className="inline-block brand-container">
-              {['g', 'o', 'b', 'o'].map((letter, index) => (
+              {['g', 'l', 'a', 'z', 'e'].map((letter, index) => (
                 <span
                   key={index}
                   className={cn(

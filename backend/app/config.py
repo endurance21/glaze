@@ -8,9 +8,9 @@ class Settings(BaseSettings):
     """Application settings."""
     
     # App
-    app_name: str = "Gobo AI Backend"
+    app_name: str = "Glaze AI Backend"
     app_version: str = "0.1.0"
-    port: int = Field(default=5001, env="PORT")  # Render sets PORT automatically
+    port: int = Field(default=8000, env="PORT")  # Azure Container Apps sets PORT automatically
     host: str = "0.0.0.0"
     
     # Pinecone
@@ -34,10 +34,11 @@ class Settings(BaseSettings):
     ollama_model: str = Field(default="qwen2.5:0.5b", env="OLLAMA_MODEL")  # Ultra-lightweight and fast model (~0.3GB)
     
     # Azure OpenAI (when LLM_PROVIDER=azure)
+    # Example: endpoint = "https://glaze.cognitiveservices.azure.com/"
     azure_openai_api_key: Optional[str] = Field(default=None, env="AZURE_OPENAI_API_KEY")
     azure_openai_endpoint: Optional[str] = Field(default=None, env="AZURE_OPENAI_ENDPOINT")
     azure_openai_deployment_name: Optional[str] = Field(default=None, env="AZURE_OPENAI_DEPLOYMENT_NAME")
-    azure_openai_api_version: str = Field(default="2024-02-15-preview", env="AZURE_OPENAI_API_VERSION")
+    azure_openai_api_version: str = Field(default="2024-12-01-preview", env="AZURE_OPENAI_API_VERSION")
     azure_openai_model_name: Optional[str] = Field(default=None, env="AZURE_OPENAI_MODEL_NAME")
     
     # Web Search (Tavily)

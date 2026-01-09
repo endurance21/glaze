@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Start script for Gobo - Backend and Frontend together
+# Start script for Glaze - Backend and Frontend together
 
 set -e
 
@@ -10,7 +10,7 @@ BLUE='\033[0;34m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-echo -e "${BLUE}🚀 Starting Gobo Application...${NC}\n"
+echo -e "${BLUE}🚀 Starting Glaze Application...${NC}\n"
 
 # Check if processes are already running
 if [ -f ".pids" ]; then
@@ -139,7 +139,7 @@ fi
 # Create logs directory if it doesn't exist
 mkdir -p logs
 
-echo -e "\n${GREEN}✨ Gobo is running!${NC}\n"
+echo -e "\n${GREEN}✨ Glaze is running!${NC}\n"
 echo -e "${BLUE}📊 Services:${NC}"
 echo -e "   Backend:  http://localhost:5001"
 echo -e "   Frontend: http://localhost:5000 (or check terminal output)"

@@ -1,33 +1,27 @@
 # Git
 .git
 .gitignore
-.gitattributes
 
 # Node
 node_modules
 npm-debug.log
-yarn-error.log
-.pnpm-store
+.pnpm-debug.log
 
 # Python
 __pycache__
-*.py[cod]
-*$py.class
-*.so
+*.pyc
+*.pyo
+*.pyd
 .Python
+*.so
+*.egg
 *.egg-info
 dist
 build
-.pytest_cache
-.coverage
-htmlcov
-
-# Virtual environments
+.venv
 venv
 env
 ENV
-.venv
-backend/venv
 
 # IDE
 .vscode
@@ -35,56 +29,52 @@ backend/venv
 *.swp
 *.swo
 *~
-.DS_Store
 
 # Logs
 logs
 *.log
-*.log.*
 
-# Environment files
+# Environment
 .env
 .env.local
 .env.*.local
 
-# Frontend build (will be built in Docker)
+# Resources (PDFs - don't include in image)
+resources/*.pdf
+
+# Build artifacts
 dist
+build
+*.zip
+*.tar.gz
 
-# Resources (PDFs - should use cloud storage)
-resources/*
-!resources/.gitkeep
-
-# Documentation (exclude all, only backend/README.md is needed for pyproject.toml)
+# Documentation
 *.md
 !backend/README.md
 
-# Large unnecessary files
-backend/venv
-backend/.venv
-backend/__pycache__
-backend/**/__pycache__
-backend/**/*.pyc
-backend/**/*.pyo
-backend/**/*.egg-info
-backend/**/.pytest_cache
-backend/**/htmlcov
-backend/**/.coverage
+# Tests
+tests
+test
+*.test.py
+__tests__
+
+# CI/CD
+.github
+.gitlab-ci.yml
+.travis.yml
 
 # Docker
-Dockerfile
+Dockerfile*
+docker-compose*.yml
 .dockerignore
-docker-compose.yml
 
-# Test files
-test_deployment.sh
-start.sh
-stop.sh
-.pids
+# Azure
+.azure
+azure_deploy
+*.PublishSettings
 
-# Lock files (keep uv.lock and package-lock.json for Docker builds)
-bun.lockb
-
-# Render config
-render.yaml
-*.render.*
-
+# Misc
+.DS_Store
+Thumbs.db
+*.tmp
+.cache

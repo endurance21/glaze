@@ -44,9 +44,9 @@ export function Header({ onOpenResources, resourceCounts }: HeaderProps) {
       <div className="container mx-auto px-6 h-16 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
-            <span className="text-primary-foreground font-bold text-sm">GB</span>
+            <span className="text-primary-foreground font-bold text-sm">GZ</span>
           </div>
-          <span className="font-semibold text-foreground">GOBO</span>
+          <span className="font-semibold text-foreground">Glaze</span>
         </div>
 
         <nav className="flex items-center gap-2">

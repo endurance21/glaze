@@ -58,8 +58,7 @@ class LLMProvider:
         max_tokens: Optional[int] = 512,
         **kwargs
     ) -> AzureChatOpenAI:
-        """Create Azure OpenAI LLM instance."""
-        # Validate required Azure OpenAI settings
+        """Create Azure OpenAI LLM instance using simple API key authentication."""
         if not settings.azure_openai_api_key:
             raise ValueError(
                 "Azure OpenAI API key is required. Set AZURE_OPENAI_API_KEY environment variable."
@@ -80,15 +79,37 @@ class LLMProvider:
         if settings.azure_openai_model_name:
             logger.info(f"   Model: {settings.azure_openai_model_name}")
         
-        return AzureChatOpenAI(
-            azure_endpoint=settings.azure_openai_endpoint,
-            azure_deployment=settings.azure_openai_deployment_name,
-            api_key=settings.azure_openai_api_key,
-            api_version=settings.azure_openai_api_version,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            **kwargs
-        )
+        # Some Azure models (like gpt-5-nano) only support default temperature (1.0)
+        # Check if model name suggests it doesn't support custom temperature
+        model_name = settings.azure_openai_model_name or settings.azure_openai_deployment_name or ""
+        supports_custom_temp = not any(name in model_name.lower() for name in ["gpt-5-nano", "nano"])
+        
+        # Build kwargs - only include temperature if model supports it
+        # Ensure endpoint format matches: https://glaze.cognitiveservices.azure.com/ (with trailing slash is OK)
+        endpoint = settings.azure_openai_endpoint.rstrip('/')
+        
+        azure_kwargs = {
+            "azure_endpoint": endpoint,
+            "azure_deployment": settings.azure_openai_deployment_name,  # This maps to 'model' parameter in API call
+            "api_key": settings.azure_openai_api_key,
+            "api_version": settings.azure_openai_api_version,
+            "max_tokens": max_tokens,  # LangChain maps this to max_completion_tokens in the underlying API call
+        }
+        
+        logger.info(f"   Using endpoint format: {endpoint}")
+        logger.info(f"   Max tokens: {max_tokens} (maps to max_completion_tokens in API)")
+        
+        # Only add temperature if model supports custom values
+        # For models that don't support it, omit temperature to use default (1.0)
+        if supports_custom_temp:
+            azure_kwargs["temperature"] = temperature
+            logger.info(f"   Temperature: {temperature}")
+        else:
+            logger.info(f"   Temperature: using default (1.0) - model doesn't support custom temperature")
+        
+        azure_kwargs.update(kwargs)
+        
+        return AzureChatOpenAI(**azure_kwargs)
     
     @staticmethod
     def _create_ollama_llm(

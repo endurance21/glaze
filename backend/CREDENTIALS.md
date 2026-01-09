@@ -1,6 +1,6 @@
 # Required Credentials
 
-To run the Gobo backend, you need the following credentials:
+To run the Glaze backend, you need the following credentials:
 
 ## 1. Pinecone (Required)
 
@@ -16,7 +16,7 @@ To run the Gobo backend, you need the following credentials:
 **Environment Variables:**
 - `PINECONE_API_KEY` - Your Pinecone API key
 - `PINECONE_ENVIRONMENT` - Your Pinecone environment (e.g., `us-east-1`)
-- `PINECONE_INDEX_NAME` - Name for your index (default: `gobo-rag`)
+- `PINECONE_INDEX_NAME` - Name for your index (default: `glaze-rag`)
 
 ## 2. Tavily (Required)
 
@@ -55,7 +55,7 @@ To run the Gobo backend, you need the following credentials:
    ```env
    PINECONE_API_KEY=your_pinecone_api_key
    PINECONE_ENVIRONMENT=us-east-1
-   PINECONE_INDEX_NAME=gobo-rag
+   PINECONE_INDEX_NAME=glaze-rag
    TAVILY_API_KEY=your_tavily_api_key
    ```
 
@@ -63,7 +63,7 @@ To run the Gobo backend, you need the following credentials:
    ```bash
    export PINECONE_API_KEY=your_key
    export PINECONE_ENVIRONMENT=us-east-1
-   export PINECONE_INDEX_NAME=gobo-rag
+   export PINECONE_INDEX_NAME=glaze-rag
    export TAVILY_API_KEY=your_key
    ```
 

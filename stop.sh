@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Stop script for Gobo - Backend and Frontend
+# Stop script for Glaze - Backend and Frontend
 
 set -e
 
@@ -10,7 +10,7 @@ YELLOW='\033[1;33m'
 GREEN='\033[0;32m'
 NC='\033[0m' # No Color
 
-echo -e "${YELLOW}🛑 Stopping Gobo Application...${NC}\n"
+echo -e "${YELLOW}🛑 Stopping Glaze Application...${NC}\n"
 
 # Check if .pids file exists
 if [ ! -f ".pids" ]; then
