@@ -1,7 +1,7 @@
 # Web Framework
 fastapi==0.104.1
 uvicorn[standard]==0.24.0
-python-multipart==0.0.6
+python-multipart==0.0.18
 starlette==0.27.0
 
 # LangChain & LangGraph
