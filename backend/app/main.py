@@ -199,14 +199,26 @@ async def get_config(request: Request):
     if not api_base_url:
         # Auto-detect from request
         if settings.is_production:
-            # Use the request's origin (scheme + host)
-            scheme = request.url.scheme
+            # Check for X-Forwarded-Proto header (set by proxies/load balancers)
+            # This is important for Azure Container Apps and other cloud platforms
+            forwarded_proto = request.headers.get("X-Forwarded-Proto", "").lower()
+            if forwarded_proto in ["https", "http"]:
+                scheme = forwarded_proto
+            else:
+                scheme = request.url.scheme
+            
+            # In production, if frontend and backend are on same domain, use relative URLs
+            # This avoids mixed content issues
             host = request.url.hostname
             port = request.url.port
+            
+            # Use absolute URL only if we have a specific port, otherwise use relative
             if port and port not in ['80', '443']:
                 api_base_url = f"{scheme}://{host}:{port}"
             else:
-                api_base_url = f"{scheme}://{host}"
+                # Use relative URL to avoid mixed content issues
+                # Frontend will use same origin for API calls
+                api_base_url = ""  # Empty string means relative URLs
         else:
             api_base_url = "http://localhost:5001"
     

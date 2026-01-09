@@ -25,8 +25,10 @@ export async function initializeApiConfig(): Promise<void> {
     const response = await fetch('/api/config');
     if (response.ok) {
       const config = await response.json();
-      if (config.apiBaseUrl) {
-        API_BASE_URL = config.apiBaseUrl;
+      if (config.apiBaseUrl !== undefined) {
+        // If apiBaseUrl is empty string, use relative URLs (same origin)
+        // This fixes mixed content issues when frontend and backend are on same domain
+        API_BASE_URL = config.apiBaseUrl || '';
         // Update apiConfig
         apiConfig.baseUrl = API_BASE_URL;
         // Rebuild endpoints with new base URL
