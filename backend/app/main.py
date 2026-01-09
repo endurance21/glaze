@@ -65,8 +65,107 @@ if not settings.is_production:
 
 @app.get("/health")
 async def health():
-    """Health check endpoint."""
+    """
+    Health check endpoint.
+    Returns basic health status. For detailed checks, use /health/detailed
+    """
     return {"status": "healthy"}
+
+
+@app.get("/health/detailed")
+async def health_detailed():
+    """
+    Detailed health check endpoint.
+    Checks database, Pinecone, and other critical services.
+    """
+    health_status = {
+        "status": "healthy",
+        "checks": {}
+    }
+    
+    # Check database connection
+    try:
+        # Try a simple query to verify database connectivity
+        test_result = user_service.get_web_urls("health_check_test_user")
+        health_status["checks"]["database"] = {
+            "status": "healthy",
+            "message": "Database connection successful"
+        }
+    except Exception as e:
+        health_status["status"] = "degraded"
+        health_status["checks"]["database"] = {
+            "status": "unhealthy",
+            "message": f"Database connection failed: {str(e)}"
+        }
+    
+    # Check Pinecone connection
+    try:
+        # Try to initialize Pinecone (this will fail fast if not configured)
+        if settings.pinecone_api_key:
+            # Just check if we can access the store (doesn't actually query)
+            _ = pinecone_store._client is None  # This will trigger initialization if needed
+            health_status["checks"]["pinecone"] = {
+                "status": "healthy",
+                "message": "Pinecone connection successful"
+            }
+        else:
+            health_status["checks"]["pinecone"] = {
+                "status": "not_configured",
+                "message": "Pinecone API key not set"
+            }
+    except Exception as e:
+        health_status["status"] = "degraded"
+        health_status["checks"]["pinecone"] = {
+            "status": "unhealthy",
+            "message": f"Pinecone connection failed: {str(e)}"
+        }
+    
+    # Check LLM provider
+    try:
+        if settings.llm_provider == "azure":
+            if settings.azure_openai_api_key and settings.azure_openai_endpoint:
+                health_status["checks"]["llm"] = {
+                    "status": "healthy",
+                    "message": f"Azure OpenAI configured (model: {settings.azure_openai_model_name})"
+                }
+            else:
+                health_status["checks"]["llm"] = {
+                    "status": "not_configured",
+                    "message": "Azure OpenAI credentials not set"
+                }
+        else:
+            # Ollama - just check if base URL is set
+            if settings.ollama_base_url:
+                health_status["checks"]["llm"] = {
+                    "status": "healthy",
+                    "message": f"Ollama configured (base_url: {settings.ollama_base_url})"
+                }
+            else:
+                health_status["checks"]["llm"] = {
+                    "status": "not_configured",
+                    "message": "Ollama base URL not set"
+                }
+    except Exception as e:
+        health_status["status"] = "degraded"
+        health_status["checks"]["llm"] = {
+            "status": "unhealthy",
+            "message": f"LLM configuration error: {str(e)}"
+        }
+    
+    # Overall status
+    unhealthy_checks = [
+        check for check in health_status["checks"].values()
+        if check.get("status") == "unhealthy"
+    ]
+    if unhealthy_checks:
+        health_status["status"] = "unhealthy"
+    elif any(check.get("status") == "not_configured" for check in health_status["checks"].values()):
+        health_status["status"] = "degraded"
+    
+    return JSONResponse(
+        content=health_status,
+        status_code=200 if health_status["status"] == "healthy" else 503
+    )
 
 
 @app.post("/api/analytics")

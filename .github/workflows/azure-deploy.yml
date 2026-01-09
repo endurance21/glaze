@@ -42,17 +42,10 @@ jobs:
           path: |
             backend/
             dist/
-            backend/pyproject.toml
-            backend/uv.lock
+            backend/requirements.txt
             backend/startup.sh
             backend/.deployment
             !backend/antenv/
-            !backend/requirements.txt
-            !backend/**/requirements.txt
-            !backend/oryx-manifest.toml
-            !backend/**/oryx-manifest.toml
-            !oryx-manifest.toml
-            !**/oryx-manifest.toml
             !backend/__pycache__/
             !backend/**/__pycache__/
             !backend/.venv/
@@ -100,29 +93,19 @@ jobs:
       #     slot-name: 'Production'
       #     package: .
       
-      # ⚠️ CRITICAL: Configure these in Azure Portal to use uv instead of Oryx:
+      # ✅ Using Oryx build system with requirements.txt
       # 
-      # Oryx runs at TWO stages:
-      # 1. During DEPLOYMENT (controlled by SCM_DO_BUILD_DURING_DEPLOYMENT)
-      # 2. During CONTAINER STARTUP (controlled by ENABLE_ORYX_BUILD)
+      # Oryx will automatically:
+      # 1. Detect Python app
+      # 2. Install dependencies from requirements.txt
+      # 3. Create virtual environment (antenv)
       # 
-      # To completely disable Oryx:
-      # 
-      # 1. DISABLE Oryx during deployment:
-      #    - Azure Portal > Your Web App > Configuration > Application settings
-      #    - Add/Edit: SCM_DO_BUILD_DURING_DEPLOYMENT = false
-      # 
-      # 2. DISABLE Oryx during startup:
-      #    - Azure Portal > Your Web App > Configuration > Application settings
-      #    - Add/Edit: ENABLE_ORYX_BUILD = false
-      # 
-      # 3. Set Startup Command:
+      # Configure in Azure Portal:
+      # 1. Set Startup Command:
       #    - Azure Portal > Configuration > General settings > Startup Command
       #    - Set to: "bash startup.sh"
       #    - Click Save
       # 
       # Or use Azure CLI (replace <your-rg> with your resource group):
-      # az webapp config appsettings set --name glaze --resource-group <your-rg> \
-      #   --settings SCM_DO_BUILD_DURING_DEPLOYMENT=false ENABLE_ORYX_BUILD=false
       # az webapp config set --name glaze --startup-file "bash startup.sh" --resource-group <your-rg>
 

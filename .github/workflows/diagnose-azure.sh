@@ -5,7 +5,7 @@
 set -e
 
 APP_NAME="${APP_NAME:-glaze}"
-RESOURCE_GROUP="${RESOURCE_GROUP:-}"
+RESOURCE_GROUP="${RESOURCE_GROUP:-divyanshu-ai-rg}"
 
 echo "🔍 Azure Web App Diagnostic Tool"
 echo "=================================="
