@@ -71,3 +71,98 @@ Yes, you can!
 To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
 
 Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+
+## How to Set Up Environment Variables for Azure Container Apps
+
+To set up environment variables from a `.env` file for your Azure Container App, use the following script:
+
+### Prerequisites
+
+- Azure CLI installed and configured
+- Logged in to Azure (`az login`)
+- Appropriate permissions to manage Container Apps
+
+### Script
+
+Save this script as `setup-env-vars.sh` and make it executable:
+
+```bash
+#!/bin/bash
+
+APP_NAME="glaze-web-app"
+RG="divyanshu-ai-rg"
+ENV_FILE=".env"
+
+# 1) Turn .env into: --secrets key=value key2=value2 ...
+SECRETS_ARGS=()
+KEY_TO_SECRET=()
+
+while IFS= read -r line || [ -n "$line" ]; do
+  # trim
+  line="$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  # skip blanks/comments
+  [ -z "$line" ] && continue
+  echo "$line" | grep -qE '^(#|//)' && continue
+  # only KEY=VALUE
+  echo "$line" | grep -q '=' || continue
+
+  key="${line%%=*}"
+  val="${line#*=}"
+
+  # strip surrounding quotes
+  val="$(echo "$val" | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+
+  # secret name rules -> lowercase + hyphen safe
+  secret_name="$(echo "$key" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g')"
+
+  SECRETS_ARGS+=("$secret_name=$val")
+  KEY_TO_SECRET+=("$key=$secret_name")
+done < "$ENV_FILE"
+
+# 2) Set secrets on container app
+az containerapp secret set \
+  -n "$APP_NAME" -g "$RG" \
+  --secrets "${SECRETS_ARGS[@]}"
+
+# 3) Map env vars to secretrefs (creates a new revision)
+SET_ENV_ARGS=()
+for kv in "${KEY_TO_SECRET[@]}"; do
+  key="${kv%%=*}"
+  secret_name="${kv#*=}"
+  SET_ENV_ARGS+=("$key=secretref:$secret_name")
+done
+
+az containerapp update \
+  -n "$APP_NAME" -g "$RG" \
+  --set-env-vars "${SET_ENV_ARGS[@]}"
+```
+
+### Usage
+
+1. **Update the variables** in the script:
+   - `APP_NAME`: Your Azure Container App name (default: `glaze-web-app`)
+   - `RG`: Your Azure Resource Group name (default: `divyanshu-ai-rg`)
+   - `ENV_FILE`: Path to your `.env` file (default: `.env`)
+
+2. **Make the script executable**:
+   ```bash
+   chmod +x setup-env-vars.sh
+   ```
+
+3. **Run the script**:
+   ```bash
+   ./setup-env-vars.sh
+   ```
+
+### What the Script Does
+
+1. **Reads your `.env` file** and parses `KEY=VALUE` pairs
+2. **Creates secrets** in Azure Container App (converts keys to lowercase, hyphen-safe format)
+3. **Maps environment variables** to secret references, creating a new revision
+
+### Notes
+
+- The script skips blank lines and comments (lines starting with `#` or `//`)
+- Secret names are automatically converted to lowercase and made URL-safe
+- Running this script creates a new revision of your Container App
+- Make sure your `.env` file is in the same directory as the script, or update the `ENV_FILE` path
