@@ -33,12 +33,21 @@ const Index = () => {
 
   // Handle OAuth callback if tokens are in URL hash
   useEffect(() => {
+    let isProcessing = false;
+    
     const handleOAuthCallback = async () => {
+      // Prevent multiple simultaneous calls
+      if (isProcessing) {
+        console.log('⏸️ OAuth callback already processing, skipping...');
+        return;
+      }
+      
       // Check if we have auth_callback param and tokens in hash
       const authCallback = searchParams.get('auth_callback');
       const hash = window.location.hash.substring(1);
       
       if (authCallback && hash) {
+        isProcessing = true;
         const params = new URLSearchParams(hash);
         const accessToken = params.get('access_token');
         const errorParam = params.get('error');
@@ -102,31 +111,32 @@ const Index = () => {
                 // Clean up URL - remove hash and query params
                 window.history.replaceState({}, '', '/app');
                 
-                // Dispatch event to update auth state (useAuth will pick it up)
+                // Dispatch event to update auth state (useAuth will pick it up immediately)
+                // No need to reload - the auth-changed event will trigger useAuth to reload from localStorage
                 window.dispatchEvent(new Event('auth-changed'));
                 
-                // Force a small delay to ensure localStorage is written, then reload
-                // This ensures useAuth hook will load the session on reload
-                await new Promise(resolve => setTimeout(resolve, 200));
-                
-                console.log('🔄 Reloading page to update auth state...');
-                window.location.reload();
+                console.log('✅ Auth state updated, no reload needed');
+                isProcessing = false;
               } else {
                 console.error('❌ Invalid response from OAuth callback:', data);
                 window.history.replaceState({}, '', '/app');
+                isProcessing = false;
               }
             } else {
               const errorData = await response.json().catch(() => ({ detail: 'Authentication failed' }));
               console.error('❌ OAuth callback error:', errorData.detail);
               window.history.replaceState({}, '', '/app');
+              isProcessing = false;
             }
           } catch (err) {
             console.error('❌ OAuth callback error:', err);
             window.history.replaceState({}, '', '/app');
+            isProcessing = false;
           }
         } else {
           console.warn('⚠️ No access_token in hash');
           window.history.replaceState({}, '', '/app');
+          isProcessing = false;
         }
       }
     };

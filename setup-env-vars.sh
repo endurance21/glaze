@@ -6,7 +6,7 @@
 set -e
 
 # Configuration - Update these values for your setup
-APP_NAME="glaze"
+APP_NAME="glaze-web-app"
 RG="divyanshu-ai-rg"
 ENV_FILE="backend/.env"
 
