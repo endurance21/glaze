@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Header } from '@/components/layout/Header';
 import { UploadZone } from '@/components/upload/UploadZone';
 import { ProcessingPipeline } from '@/components/upload/ProcessingPipeline';
@@ -13,11 +14,14 @@ import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { FileText, Globe, BookOpen } from 'lucide-react';
+import { analytics } from '@/lib/analytics';
 
 const Index = () => {
   const { documents, readyDocuments, addPDF, addUrl, removeDocument } = useDocuments();
   const { messages, isStreaming, currentSources, sendMessage } = useChat();
   const { isAuthenticated, user, accessToken } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -26,6 +30,109 @@ const Index = () => {
   const [resourceCounts, setResourceCounts] = useState({ pdfs: 0, urls: 0 });
 
   const hasReadyDocs = readyDocuments.length > 0;
+
+  // Handle OAuth callback if tokens are in URL hash
+  useEffect(() => {
+    const handleOAuthCallback = async () => {
+      // Check if we have auth_callback param and tokens in hash
+      const authCallback = searchParams.get('auth_callback');
+      const hash = window.location.hash.substring(1);
+      
+      if (authCallback && hash) {
+        const params = new URLSearchParams(hash);
+        const accessToken = params.get('access_token');
+        const errorParam = params.get('error');
+
+        if (errorParam) {
+          console.error('OAuth error:', errorParam);
+          // Remove callback params and hash
+          window.history.replaceState({}, '', '/app');
+          return;
+        }
+
+        if (accessToken) {
+          try {
+            console.log('🔐 Processing OAuth callback...');
+            
+            // Call backend to process OAuth callback
+            const { apiConfig } = await import('@/lib/api');
+            const response = await fetch(`${apiConfig.baseUrl}/auth/oauth-callback`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ 
+                access_token: accessToken,
+                refresh_token: params.get('refresh_token')
+              }),
+            });
+
+            if (response.ok) {
+              const data = await response.json();
+              console.log('✅ OAuth callback response:', data);
+              
+              if (data.user && data.session) {
+                // Create session (same format as email auth)
+                const sessionData = {
+                  user: data.user,
+                  accessToken: data.session.access_token, // This is user_id from backend
+                  isAuthenticated: true
+                };
+
+                console.log('💾 Saving session to localStorage:', sessionData);
+                
+                // Save to localStorage (same key as useAuth expects)
+                // IMPORTANT: Must use 'rag-auth' not 'rag-user-info'
+                localStorage.setItem('rag-auth', JSON.stringify(sessionData));
+                
+                // Verify it was saved to the correct key
+                const saved = localStorage.getItem('rag-auth');
+                console.log('✅ Session saved to rag-auth, verifying:', saved ? 'YES' : 'NO');
+                
+                // Also check if something is saving to wrong key
+                const wrongKey = localStorage.getItem('rag-user-info');
+                if (wrongKey) {
+                  console.warn('⚠️ Found data in rag-user-info (wrong key):', wrongKey);
+                }
+                
+                // Double-check: verify the exact key
+                console.log('🔑 All localStorage keys:', Object.keys(localStorage).filter(k => k.includes('rag')));
+                
+                // Track login
+                analytics.trackLogin(data.user.id, 'google');
+
+                // Clean up URL - remove hash and query params
+                window.history.replaceState({}, '', '/app');
+                
+                // Dispatch event to update auth state (useAuth will pick it up)
+                window.dispatchEvent(new Event('auth-changed'));
+                
+                // Force a small delay to ensure localStorage is written, then reload
+                // This ensures useAuth hook will load the session on reload
+                await new Promise(resolve => setTimeout(resolve, 200));
+                
+                console.log('🔄 Reloading page to update auth state...');
+                window.location.reload();
+              } else {
+                console.error('❌ Invalid response from OAuth callback:', data);
+                window.history.replaceState({}, '', '/app');
+              }
+            } else {
+              const errorData = await response.json().catch(() => ({ detail: 'Authentication failed' }));
+              console.error('❌ OAuth callback error:', errorData.detail);
+              window.history.replaceState({}, '', '/app');
+            }
+          } catch (err) {
+            console.error('❌ OAuth callback error:', err);
+            window.history.replaceState({}, '', '/app');
+          }
+        } else {
+          console.warn('⚠️ No access_token in hash');
+          window.history.replaceState({}, '', '/app');
+        }
+      }
+    };
+
+    handleOAuthCallback();
+  }, [searchParams]);
 
   // Load resource counts when authenticated
   useEffect(() => {
@@ -116,6 +223,8 @@ const Index = () => {
                 onFileUpload={addPDF}
                 onUrlSubmit={addUrl}
                 isProcessing={documents.some((d) => d.stage !== 'ready' && d.stage !== 'error' && d.stage !== 'idle')}
+                isAuthenticated={isAuthenticated}
+                onAuthRequired={() => setShowAuthModal(true)}
               />
 
               {documents.length > 0 && (

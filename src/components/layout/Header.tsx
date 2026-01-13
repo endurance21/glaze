@@ -1,6 +1,7 @@
 import { Sun, Moon, User, LogOut, BookOpen, FileText, Globe } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import {
   DropdownMenu,
@@ -17,6 +18,7 @@ interface HeaderProps {
 export function Header({ onOpenResources, resourceCounts }: HeaderProps) {
   const [isDark, setIsDark] = useState(false);
   const { user, signOut, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
 
   useEffect(() => {
     const isDarkMode = document.documentElement.classList.contains('dark');
@@ -42,12 +44,15 @@ export function Header({ onOpenResources, resourceCounts }: HeaderProps) {
   return (
     <header className="fixed top-0 left-0 right-0 z-50 glass">
       <div className="container mx-auto px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+        <button
+          onClick={() => navigate('/')}
+          className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer"
+        >
           <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
             <span className="text-primary-foreground font-bold text-sm">GZ</span>
           </div>
           <span className="font-semibold text-foreground">Glaze</span>
-        </div>
+        </button>
 
         <nav className="flex items-center gap-2">
           {isAuthenticated && user && resourceCounts && (resourceCounts.pdfs > 0 || resourceCounts.urls > 0) && (

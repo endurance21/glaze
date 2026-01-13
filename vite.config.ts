@@ -8,6 +8,45 @@ export default defineConfig(({ mode }) => ({
   server: {
     host: "::",
     port: 5000,
+    // Proxy API calls to backend in development
+    proxy: {
+      "/api": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/upload": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/chat": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/auth": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/user": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/health": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/sources": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/scrape": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+      "/status": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+      },
+    },
   },
   plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),
   resolve: {

@@ -173,6 +173,30 @@ class AuthService:
         except Exception as e:
             logger.error(f"❌ Get user error: {e}")
             return None
+    
+    async def sign_in_with_google(self) -> dict:
+        """Generate Google OAuth URL using Supabase."""
+        try:
+            from app.config import settings
+            
+            # Get redirect URL from settings
+            redirect_url = settings.auth_redirect_url
+            
+            # Supabase generates the OAuth URL
+            # We need to construct it manually since we're using the REST API
+            supabase_url = settings.supabase_url.rstrip('/')
+            
+            # Supabase Google OAuth URL format
+            oauth_url = f"{supabase_url}/auth/v1/authorize?provider=google&redirect_to={redirect_url}"
+            
+            logger.info(f"✅ Generated Google OAuth URL")
+            
+            return {
+                "url": oauth_url
+            }
+        except Exception as e:
+            logger.error(f"❌ Google OAuth URL generation error: {e}", exc_info=True)
+            raise
 
 
 # Global instance

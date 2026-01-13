@@ -489,10 +489,61 @@ async def sign_in_google():
 
 
 @app.get("/auth/callback")
-async def auth_callback(code: str, state: Optional[str] = None):
-    """Handle OAuth callback."""
-    # This will be handled by Supabase client-side
-    return JSONResponse(content={"status": "success"})
+async def auth_callback(
+    request: Request,
+    code: Optional[str] = None,
+    access_token: Optional[str] = None,
+    refresh_token: Optional[str] = None,
+    error: Optional[str] = None,
+    error_description: Optional[str] = None,
+    state: Optional[str] = None
+):
+    """Handle OAuth callback from Supabase.
+    
+    Supabase redirects here after Google OAuth. The actual session handling
+    happens client-side, so we just redirect to the frontend.
+    """
+    from app.config import settings
+    from fastapi.responses import RedirectResponse
+    
+    # Get frontend URL (remove /auth/callback from redirect URL)
+    frontend_url = settings.auth_redirect_url.replace("/auth/callback", "").rstrip('/')
+    
+    # Check for errors first
+    if error:
+        logger.error(f"❌ OAuth error: {error} - {error_description}")
+        # Redirect to frontend with error
+        redirect_url = f"{frontend_url}/app?auth_error={error}"
+        if error_description:
+            redirect_url += f"&error_description={error_description}"
+        return RedirectResponse(url=redirect_url)
+    
+    # Supabase OAuth flow: Supabase handles the token exchange
+    # It redirects here with tokens in the URL (usually in hash, but sometimes query params)
+    # We just need to redirect to frontend - the frontend will extract tokens from URL
+    # and create the session using Supabase client
+    
+    # Build redirect URL with any tokens/params we received
+    redirect_url = f"{frontend_url}/app"
+    params = []
+    
+    if code:
+        params.append(f"code={code}")
+    if access_token:
+        params.append(f"access_token={access_token}")
+    if refresh_token:
+        params.append(f"refresh_token={refresh_token}")
+    if state:
+        params.append(f"state={state}")
+    
+    # Add auth_callback flag so frontend knows to process it
+    params.append("auth_callback=true")
+    
+    if params:
+        redirect_url += "?" + "&".join(params)
+    
+    logger.info(f"✅ OAuth callback received, redirecting to frontend")
+    return RedirectResponse(url=redirect_url)
 
 
 class VerifyTokenRequest(BaseModel):
@@ -510,6 +561,94 @@ async def verify_token(request: VerifyTokenRequest):
     except Exception as e:
         logger.error(f"❌ Token verification error: {e}")
         return JSONResponse(content={"valid": False}, status_code=401)
+
+
+class OAuthCallbackRequest(BaseModel):
+    access_token: str
+    refresh_token: Optional[str] = None
+
+
+@app.post("/auth/oauth-callback")
+async def handle_oauth_callback(request: OAuthCallbackRequest):
+    """Handle OAuth callback - decode Supabase JWT and create/update user."""
+    try:
+        import base64
+        import json
+        
+        # Decode JWT token (Supabase JWT format)
+        access_token = request.access_token
+        
+        # JWT has 3 parts: header.payload.signature
+        parts = access_token.split('.')
+        if len(parts) != 3:
+            raise HTTPException(status_code=400, detail="Invalid token format")
+        
+        # Decode payload (second part)
+        payload = parts[1]
+        # Add padding if needed
+        padding = 4 - len(payload) % 4
+        if padding != 4:
+            payload += '=' * padding
+        
+        try:
+            decoded = base64.urlsafe_b64decode(payload)
+            token_data = json.loads(decoded)
+        except Exception as e:
+            logger.error(f"❌ Token decode error: {e}")
+            raise HTTPException(status_code=400, detail="Invalid token")
+        
+        # Extract user info from token
+        user_email = token_data.get('email', '')
+        user_metadata = token_data.get('user_metadata', {})
+        user_name = user_metadata.get('full_name') or user_metadata.get('name') or user_email.split('@')[0]
+        user_id_from_token = token_data.get('sub', '')
+        
+        if not user_email:
+            raise HTTPException(status_code=400, detail="No email in token")
+        
+        # Get or create user in custom users table
+        from app.db.supabase_client import get_supabase
+        supabase = get_supabase()
+        
+        # Check if user exists
+        existing = supabase.table("users").select("id").eq("email", user_email).execute()
+        
+        if existing.data:
+            # User exists, get their ID
+            user_id = existing.data[0]["id"]
+            # Update name if changed
+            supabase.table("users").update({"name": user_name}).eq("id", user_id).execute()
+        else:
+            # Create new user
+            user_data = {
+                "email": user_email,
+                "name": user_name,
+                "password_hash": ""  # No password for OAuth users
+            }
+            result = supabase.table("users").insert(user_data).execute()
+            if result.data:
+                user_id = result.data[0]["id"]
+            else:
+                # Fallback: use token sub as ID
+                user_id = user_id_from_token
+        
+        # Return user info
+        return JSONResponse(content={
+            "user": {
+                "id": user_id,
+                "email": user_email,
+                "name": user_name
+            },
+            "session": {
+                "access_token": user_id,  # Use user_id as access_token (matches email auth format)
+                "token_type": "bearer"
+            }
+        })
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ OAuth callback error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # User web URLs management

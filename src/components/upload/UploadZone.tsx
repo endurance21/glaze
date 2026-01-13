@@ -1,16 +1,17 @@
 import { useCallback, useState, useRef } from 'react';
-import { Upload, FileText, X, Link as LinkIcon, Loader2 } from 'lucide-react';
+import { Upload, FileText, Link as LinkIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 
 interface UploadZoneProps {
   onFileUpload: (file: File) => void;
   onUrlSubmit: (url: string) => void;
   isProcessing?: boolean;
+  isAuthenticated?: boolean;
+  onAuthRequired?: () => void;
 }
 
-export function UploadZone({ onFileUpload, onUrlSubmit, isProcessing }: UploadZoneProps) {
+export function UploadZone({ onFileUpload, onUrlSubmit, isProcessing, isAuthenticated, onAuthRequired }: UploadZoneProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [activeTab, setActiveTab] = useState<'pdf' | 'url'>('pdf');
@@ -30,27 +31,52 @@ export function UploadZone({ onFileUpload, onUrlSubmit, isProcessing }: UploadZo
     e.preventDefault();
     setIsDragOver(false);
 
+    if (!isAuthenticated) {
+      onAuthRequired?.();
+      return;
+    }
+
     const file = e.dataTransfer.files[0];
     if (file && file.type === 'application/pdf') {
       onFileUpload(file);
     }
-  }, [onFileUpload]);
+  }, [onFileUpload, isAuthenticated, onAuthRequired]);
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAuthenticated) {
+      onAuthRequired?.();
+      e.target.value = '';
+      return;
+    }
+
     const file = e.target.files?.[0];
     if (file) {
       onFileUpload(file);
     }
     e.target.value = '';
-  }, [onFileUpload]);
+  }, [onFileUpload, isAuthenticated, onAuthRequired]);
 
   const handleUrlSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault();
+    
+    if (!isAuthenticated) {
+      onAuthRequired?.();
+      return;
+    }
+
     if (urlInput.trim()) {
       onUrlSubmit(urlInput.trim());
       setUrlInput('');
     }
-  }, [urlInput, onUrlSubmit]);
+  }, [urlInput, onUrlSubmit, isAuthenticated, onAuthRequired]);
+
+  const handleClick = useCallback(() => {
+    if (!isAuthenticated) {
+      onAuthRequired?.();
+      return;
+    }
+    fileInputRef.current?.click();
+  }, [isAuthenticated, onAuthRequired]);
 
   return (
     <div className="w-full max-w-2xl mx-auto">
@@ -87,10 +113,13 @@ export function UploadZone({ onFileUpload, onUrlSubmit, isProcessing }: UploadZo
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
+          onClick={handleClick}
           className={cn(
-            'upload-zone p-12 cursor-pointer group',
-            isDragOver && 'dragover'
+            'upload-zone p-8 cursor-pointer group border-2 border-dashed rounded-xl transition-all',
+            isDragOver 
+              ? 'border-primary bg-primary/5' 
+              : 'border-border hover:border-primary/50 hover:bg-accent/50',
+            !isAuthenticated && 'opacity-75'
           )}
         >
           <input
@@ -101,61 +130,57 @@ export function UploadZone({ onFileUpload, onUrlSubmit, isProcessing }: UploadZo
             className="hidden"
           />
           
-          <div className="flex flex-col items-center gap-4 text-center">
+          <div className="flex flex-col items-center gap-3 text-center">
             <div className={cn(
-              'w-16 h-16 rounded-2xl bg-accent flex items-center justify-center transition-transform',
+              'w-12 h-12 rounded-lg bg-accent flex items-center justify-center transition-transform',
               'group-hover:scale-105',
               isDragOver && 'scale-110'
             )}>
-              {isProcessing ? (
-                <Loader2 className="w-8 h-8 text-primary animate-spin" />
-              ) : (
-                <Upload className="w-8 h-8 text-primary" />
-              )}
+              <Upload className="w-6 h-6 text-primary" />
             </div>
             
             <div>
-              <p className="text-foreground font-medium mb-1">
+              <p className="text-foreground font-medium text-sm mb-1">
                 {isDragOver ? 'Drop your PDF here' : 'Drop a PDF or click to upload'}
               </p>
-              <p className="text-sm text-muted-foreground">
-                Your document will be indexed for AI-powered search
-              </p>
+              {!isAuthenticated && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  Sign in to upload documents
+                </p>
+              )}
             </div>
           </div>
         </div>
       ) : (
-        <form onSubmit={handleUrlSubmit} className="space-y-4">
+        <form onSubmit={handleUrlSubmit} className="space-y-3">
           <div className="relative">
-            <LinkIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+            <LinkIcon className="absolute left-3 top-3 w-4 h-4 text-muted-foreground" />
             <textarea
-              placeholder="https://example.com/article&#10;https://another-site.com/page&#10;(One URL per line)"
+              placeholder="https://example.com/article&#10;https://another-site.com/page"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              className="w-full pl-12 pr-4 py-3 h-32 text-base bg-card border border-border rounded-md resize-none focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              rows={4}
+              disabled={!isAuthenticated}
+              className={cn(
+                "w-full pl-10 pr-3 py-2.5 h-24 text-sm bg-card border border-border rounded-lg resize-none",
+                "focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent",
+                !isAuthenticated && "opacity-60 cursor-not-allowed"
+              )}
+              rows={3}
             />
           </div>
           <Button 
             type="submit" 
-            className="w-full h-12"
-            disabled={!urlInput.trim() || isProcessing}
+            className="w-full"
+            disabled={!urlInput.trim() || isProcessing || !isAuthenticated}
           >
-            {isProcessing ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Adding...
-              </>
-            ) : (
-              <>
-                <LinkIcon className="w-4 h-4 mr-2" />
-                Add Web URL(s)
-              </>
-            )}
+            <LinkIcon className="w-4 h-4 mr-2" />
+            Add URL{urlInput.includes('\n') ? 's' : ''}
           </Button>
-          <p className="text-xs text-muted-foreground text-center">
-            Add one or more URLs (one per line). They will be added to your whitelist and used for search when needed.
-          </p>
+          {!isAuthenticated && (
+            <p className="text-xs text-muted-foreground text-center">
+              Sign in to add web URLs
+            </p>
+          )}
         </form>
       )}
     </div>
