@@ -21,7 +21,7 @@ openai>=1.0.0  # For Azure OpenAI support
 tavily-python>=0.7.17
 
 # Document Processing
-pypdf==3.17.4
+pypdf==6.10.2
 beautifulsoup4==4.12.2
 lxml>=5.3.0
 
