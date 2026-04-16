@@ -28,7 +28,7 @@ dependencies = [
     "langchain-huggingface>=0.0.3",
     "sentence-transformers>=2.2.0",
     # PDF Processing
-    "pypdf>=6.0.0",
+    "pypdf>=6.10.2",
     # Utilities
     "python-dotenv>=1.2.1",
     "pydantic>=2.9.0",
