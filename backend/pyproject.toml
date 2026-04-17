@@ -23,7 +23,7 @@ dependencies = [
     "langchain-tavily>=0.2.15",
     # Embeddings (Ollama for local embeddings)
     "langchain-ollama>=0.1.0",
-    "langchain-openai>=1.0.0",
+    "langchain-openai>=1.1.14",
     # HuggingFace embeddings for 384-dim (matches Pinecone index)
     "langchain-huggingface>=0.0.3",
     "sentence-transformers>=2.2.0",
